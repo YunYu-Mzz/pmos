@@ -25,7 +25,7 @@ from .paging import set_path
 
 STATUSES = ("candidate", "sampled", "verified", "enabled", "denied", "quarantined", "retired")
 TRANSPORTS = ("fetch", "component", "native", "ui", "finereport")
-RESPONSE_KINDS = ("json", "xlsx", "xls", "excel", "pdf", "binary", "document", "finereport_daily", "finereport_table", "finereport_page")
+RESPONSE_KINDS = ("jibei_page", "json", "xlsx", "xls", "excel", "pdf", "binary", "document", "finereport_daily", "finereport_table", "finereport_page")
 PLACEHOLDERS = set(periods.variables("day", "2026-01-01"))
 # A documents download request is rendered per attachment, not per period.
 DOWNLOAD_PLACEHOLDERS = {"record", "row", "attachment", "title", "record_id", "published", "period"}
@@ -319,6 +319,14 @@ def check_request(where: str, request: dict) -> None:
     transport = request.get("transport")
     if transport not in TRANSPORTS:
         raise SpecError(f"{where}: request.transport must be one of {TRANSPORTS}")
+    for key, method in (("required_native_body", "POST"), ("required_native_query", "GET")):
+        if key in request:
+            binding = request[key]
+            if (transport != "component" or request.get("method", "POST") != method
+                    or not isinstance(binding, dict) or not binding
+                    or not all(isinstance(k, str) and k for k in binding)
+                    or (method == "GET" and not all(isinstance(v, str) and v for v in binding.values()))):
+                raise SpecError(f"{where}: {key} needs a bound {method} component request")
     path = request.get("path")
     if path is None and transport == "ui":
         pass  # a UI export is identified by its form, not an endpoint

@@ -38,7 +38,7 @@ import json
 import re
 import time
 from pathlib import Path
-from urllib.parse import urlencode, urlsplit
+from urllib.parse import parse_qs, urlencode, urlsplit
 
 from .. import platform
 from ..faults import DriverLost, Fault, driver_gone
@@ -65,6 +65,24 @@ def _matches_request_body(request, expected: dict | None) -> bool:
         return True
     except Exception:
         return False
+
+
+def _bound_component_body(request, required):
+    # Compare typed JSON, including all nested filter fields if specified.
+    # A boolean page or a nested boolean in place of a numeric filter is different.
+    try:
+        body = request.post_data_json
+        for path, wanted in required.items():
+            value = body
+            for key in path.split("."):
+                value = value[key]
+            if json.dumps(value, sort_keys=True, allow_nan=False) != json.dumps(wanted, sort_keys=True, allow_nan=False):
+                return False
+        return bool(required)
+    except Exception:
+        # Playwright can fail to decode opaque native payloads. Abort the route.
+        return False
+
 
 _FETCH_JS = """async args => {
   const controller = new AbortController();
@@ -474,6 +492,9 @@ class RequestGate:
         self.counts = {"business": 0, "auth": 0, "static": 0, "blocked": 0}
         self.blocked: list[str] = []
         self.closed = False
+        self.required_body = None
+        self.required_query = None
+        self.admitted = None
 
     def _ours(self, frame) -> bool:
         while frame is not None:
@@ -497,10 +518,18 @@ class RequestGate:
             if parsed.path in platform.GATE_AUTH_PATHS:
                 self.counts["auth"] += 1
                 return await route.continue_()
-            if request.method in ("GET", "HEAD") and request.resource_type in platform.GATE_STATIC_TYPES:
+            guarded_path = (self.required_body is not None or self.required_query is not None) and self.expected[1] == parsed.path
+            if not guarded_path and request.method in ("GET", "HEAD") and request.resource_type in platform.GATE_STATIC_TYPES:
                 self.counts["static"] += 1
                 return await route.continue_()
-            if self.expected == (request.method, parsed.path) and self.counts["business"] == 0 and not self.closed:
+            if (self.expected == (request.method, parsed.path) and self.counts["business"] == 0 and not self.closed
+                    and (self.required_query is None or (frame == self.frame and all(
+                        parse_qs(parsed.query, keep_blank_values=True).get(k) == [v]
+                        for k, v in self.required_query.items())))
+                    and (self.required_body is None or (frame == self.frame and
+                         _bound_component_body(request, self.required_body)))):
+                if self.required_body is not None or self.required_query is not None:
+                    self.admitted = request
                 self.counts["business"] += 1
                 return await route.continue_()
         self.counts["blocked"] += 1
@@ -850,13 +879,22 @@ class PageTransport:
         # A request may wait longer than the policy default (e.g. a blank-option probe).
         wait = max(float(request.get("timeout") or self.timeout), self.timeout)
         gate = self._gate(frame, (request["method"], path))
+        required_body = request.get("required_native_body")
+        required_query = request.get("required_native_query")
+        scoped = required_body is not None or required_query is not None
+        if scoped:
+            if not isinstance(gate, RequestGate):
+                raise Fault("native_request_gate_required", "local", unsent=True)
+            gate.required_body = required_body
+            gate.required_query = required_query
         try:
             await frame.evaluate(_QUIET_JS, int(wait * 1000) + 5000)
             if blob:
                 await frame.evaluate("() => { window.__pmosBlob = null; return true; }")
             async with gate:
                 async with _Expect(self.page, "response",
-                                   lambda r: urlsplit(r.url).path == path and r.request.method == request["method"],
+                                   lambda r: urlsplit(r.url).path == path and r.request.method == request["method"]
+                                   and (not scoped or r.request == gate.admitted),
                                    timeout=wait * 1000) as captured:
                     try:
                         await frame.evaluate(script, args)

@@ -22,7 +22,7 @@ from .state import now_iso
 from .fsretry import eperm_retry
 
 EXTENSIONS = {".xlsx", ".xls", ".json", ".pdf", ".csv", ".html", ".txt", ".zip", ".bin",
-              ".docx", ".doc", ".png", ".jpg"}
+              ".docx", ".doc", ".png", ".jpg", ".rar", ".ppt", ".pptx"}
 SCOPE = re.compile(r"[A-Za-z0-9_.-]{1,64}")
 
 
