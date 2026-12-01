@@ -60,7 +60,8 @@ def _sql_metrics(db, now):
     db.execute("PRAGMA trusted_schema=OFF")
     db.execute("BEGIN")
     tables = {r[0] for r in db.execute(
-        "SELECT name FROM sqlite_master WHERE type='table' AND name IN ('tasks','attempts','owner_handoff','handoff_extensions')")}
+        "SELECT name FROM sqlite_master WHERE type='table' AND name IN "
+        "('tasks','attempts','owner_handoff','handoff_extensions','handoff_budget_policies')")}
     if "tasks" in tables and "status" in {r[1] for r in db.execute("PRAGMA table_info(tasks)")}:
         counts = dict(db.execute("SELECT status,COUNT(*) FROM tasks GROUP BY status"))
         if all(_code(key) is not None for key in counts):
@@ -79,19 +80,44 @@ def _sql_metrics(db, now):
 
 
 def _budget(db, tables):
+    """Project Ledger.request_budget's policy precedence without opening a writable Ledger."""
     result = {}
     try:
-        if "owner_handoff" not in tables or "receipt_json" not in {
-                r[1] for r in db.execute("PRAGMA table_info(owner_handoff)")}:
+        if "owner_handoff" not in tables:
+            return result
+        owner_columns = {r[1] for r in db.execute("PRAGMA table_info(owner_handoff)")}
+        if "receipt_json" not in owner_columns:
             return result
         rows = db.execute("SELECT CASE WHEN json_valid(receipt_json) THEN json_type(receipt_json,'$.request_budget') END,"
                           "CASE WHEN json_valid(receipt_json) THEN json_extract(receipt_json,'$.request_budget') END "
                           "FROM owner_handoff").fetchmany(2)
-        if len(rows) != 1 or rows[0][0] != "integer" or type(rows[0][1]) is not int or rows[0][1] <= 0:
+        if len(rows) != 1:
             return result
-        if "attempts" in tables and "outcome" in {r[1] for r in db.execute("PRAGMA table_info(attempts)")}:
+        receipt_type, receipt_budget = rows[0]
+        valid_receipt = receipt_type == "null" or (
+            receipt_type == "integer" and type(receipt_budget) is int and receipt_budget > 0)
+        if valid_receipt and "attempts" in tables and "outcome" in {
+                r[1] for r in db.execute("PRAGMA table_info(attempts)")}:
             result["attempts_used"] = db.execute(
                 "SELECT COUNT(*) FROM attempts WHERE outcome IS NULL OR outcome!='not_sent'").fetchone()[0]
+        unlimited = False
+        if "handoff_budget_policies" in tables:
+            policy_columns = {r[1] for r in db.execute("PRAGMA table_info(handoff_budget_policies)")}
+            if "receipt_sha256" not in owner_columns or not {"receipt_sha256", "mode"} <= policy_columns:
+                return result  # An unreadable policy is not proof that a finite cap still applies.
+            unlimited = bool(db.execute(
+                "SELECT EXISTS(SELECT 1 FROM handoff_budget_policies p JOIN owner_handoff h "
+                "ON p.receipt_sha256=h.receipt_sha256 WHERE p.mode='unlimited')").fetchone()[0])
+        unlimited = unlimited or receipt_type == "null"
+        if not unlimited and not valid_receipt:
+            return result
+        if unlimited and "attempts_used" not in result and "attempts" in tables and "outcome" in {
+                r[1] for r in db.execute("PRAGMA table_info(attempts)")}:
+            result["attempts_used"] = db.execute(
+                "SELECT COUNT(*) FROM attempts WHERE outcome IS NULL OR outcome!='not_sent'").fetchone()[0]
+        if unlimited:
+            result.update(request_budget=None, budget_mode="unlimited")
+            return result  # Like Ledger, unlimited mode does not depend on extension rows.
         if "handoff_extensions" in tables and "added_budget" in {
                 r[1] for r in db.execute("PRAGMA table_info(handoff_extensions)")}:
             invalid, added = db.execute("SELECT COUNT(CASE WHEN typeof(added_budget)!='integer' OR added_budget<=0 THEN 1 END),"
@@ -271,7 +297,7 @@ def health(instance: Path, province: str, unit_state: str | None = None, *, now=
     unavailable.discard("status")
 
     metrics = _ledger(instance / "ledger.sqlite3", now) if exists else {}
-    for field in (*METRICS, "tasks", "request_budget", "attempts_used"):
+    for field in (*METRICS, "tasks", "request_budget", "budget_mode", "attempts_used"):
         value = metrics.get(field)
         if field not in metrics:
             unavailable.add(field)
