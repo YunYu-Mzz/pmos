@@ -144,7 +144,6 @@ async def sample(engine, spec: DatasetSpec, period: str, scope: str | None = Non
         record = engine.samples.store(spec.id, period, result.response.body, result.outcome.extension,
                                       scope=key, acquisition="adaptation_sample",
                                       **({"scope_values": values} if values else {}))
-    sampled = {h["period"] for h in spec.history if h.get("event") == "sample_ok"}
     if spec.documents is not None:
         # A listing proves the list call and the record shape; ``verified``
         # additionally needs one downloaded attachment (sample --scope file).
@@ -156,16 +155,27 @@ async def sample(engine, spec: DatasetSpec, period: str, scope: str | None = Non
         spec.save()
         return {"dataset": spec.id, "period": period, "result": result.outcome.result, "files": len(items),
                 "status": spec.status, "sha256": record["sha256"] if record else None}
-    spec.note("sample_ok", period=period, result=result.outcome.result,
-              sha256=record["sha256"] if record else None, **({"scope": values} if values else {}))
-    if result.outcome.result == "saved":
-        if spec.status == "candidate":
-            spec.status = "sampled"
-        elif spec.status == "sampled" and sampled - {period}:
-            spec.status = "verified"
+    note = {"period": period, "result": result.outcome.result, "sha256": record["sha256"] if record else None}
+    if values:
+        note["scope"] = values
+    record_sample(spec, note)
     spec.save()
     return {"dataset": spec.id, "period": period, "result": result.outcome.result,
             "status": spec.status, "sha256": record["sha256"] if record else None}
+
+
+def record_sample(spec: DatasetSpec, note, *, verified_history=None, append=True):
+    """Apply the normal observation lifecycle to a verified, non-document sample."""
+    history = spec.history if verified_history is None else verified_history
+    sampled = {entry["period"] for entry in history if entry.get("event") == "sample_ok"
+               and (verified_history is None or entry.get("result") == "saved" and entry.get("sha256"))}
+    if append:
+        spec.note("sample_ok", **{key: value for key, value in note.items() if key != "event"})
+    if note["result"] == "saved":
+        if spec.status == "candidate":
+            spec.status = "sampled"
+        elif spec.status == "sampled" and sampled - {note["period"]}:
+            spec.status = "verified"
 
 
 def _listed_items(spec: DatasetSpec, body: bytes) -> list[dict]:
@@ -215,11 +225,12 @@ async def _sample_document(engine, spec: DatasetSpec, period: str) -> dict:
             "format": "." + formats[0] if formats else None, "files": len(records)}
 
 
-def enable(spec: DatasetSpec, *, force_reason: str | None = None) -> DatasetSpec:
+def enable(spec: DatasetSpec, *, force_reason: str | None = None, save: bool = True) -> DatasetSpec:
     if spec.status != "verified" and not force_reason:
         raise SpecError(f"{spec.id} is {spec.status}; only verified datasets can be enabled "
                         "(pass --force-reason to record an explicit human decision)")
     spec.status = "enabled"
     spec.note("enabled", **({"force_reason": force_reason} if force_reason else {}))
-    spec.save()
+    if save:
+        spec.save()
     return spec

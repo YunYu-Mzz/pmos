@@ -1,0 +1,10 @@
+{
+  "schema_version": 1,
+  "scope": "hourly_selected_day_through_next_midnight",
+  "source_evidence_sha256": "c7960d53ac09b5c43413906e6ee0e5804b08c211e6fc2aca488af8cbce852eb6",
+  "menus": {
+    "HL057": {"dom_fields": ["NAME", "DATA_TIME", "VALUE", "PRICE", "NUM"], "finite_numeric_strings": ["VALUE", "PRICE", "NUM"]},
+    "HL058": {"dom_fields": ["NAME", "DATA_TIME", "CAP", "PRICE"], "finite_numeric_strings": ["CAP", "PRICE"]},
+    "HL059": {"dom_fields": ["ID", "NAME", "DATA_TIME", "VALUE"], "finite_numeric_strings": ["ID", "VALUE"]}
+  }
+}

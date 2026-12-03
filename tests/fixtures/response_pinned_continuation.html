@@ -1,0 +1,51 @@
+<!doctype html>
+<meta charset="utf-8">
+<link rel="icon" href="data:,">
+<main><button>查询</button><div class="el-pagination">分页器</div></main>
+<script>
+const actions = [];
+async function openReport({menu, configPath, targetPath}) {
+  const root = document.querySelector('main');
+  const button = root.querySelector('button');
+  const post = (path, body) => fetch(path, {
+    method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body),
+  }).then(response => response.json());
+  const postXHR = (path, body) => new Promise((resolve, reject) => {
+    const request = new XMLHttpRequest();
+    request.open('POST', path);
+    request.setRequestHeader('Content-Type', 'application/json');
+    request.onload = () => resolve(JSON.parse(request.responseText));
+    request.onerror = reject;
+    request.send(JSON.stringify(body));
+  });
+  const column = await post(configPath, {}).then(reply => reply.data[0].guid);
+  const model = {pageNum: 1, pageSize: 20};
+  const pager = {$options: {name: 'ElPagination'}, $el: root.querySelector('.el-pagination'),
+    internalCurrentPage: 1, pageSize: 20, $emit(event, page) {
+      if (event !== 'current-change') throw new Error('fixture_pager_event_mismatch');
+      model.pageNum = this.internalCurrentPage;
+      owner.queryData('previous_page_refresh');
+      // Vue listeners need not commit the new page during the first query.
+      // Both queries serialize independently, then the HTTP client sends later.
+      return Promise.resolve().then(() => {
+        model.pageNum = this.internalCurrentPage = page;
+        return owner.queryData('pager');
+      });
+    }};
+  const owner = {$options: {name: 'FixtureDirectory'}, $el: root, $children: [pager], viewId: menu,
+    $data: {queryParam: {data: {menuId: menu}, pageInfo: model}},
+    $nextTick: () => Promise.resolve(),
+    queryData(action) {
+      const page = this.$data.queryParam.pageInfo.pageNum;
+      actions.push([action, page]);
+      const envelope = {opaque: btoa(JSON.stringify({page, column, action}))};
+      const send = page === 3 ? postXHR : post;
+      return Promise.resolve().then(() => send(targetPath, envelope)).catch(() => null);
+    }};
+  button.onclick = () => owner.queryData('query_button');
+  root.__vue__ = owner;
+  document[Symbol.for('pmos.heilongjiang.readyMounts')] = new WeakMap([[
+    owner, {id: 'fixture-view', root, button},
+  ]]);
+}
+</script>

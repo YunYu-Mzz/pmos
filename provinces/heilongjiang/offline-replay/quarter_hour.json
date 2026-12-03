@@ -1,0 +1,34 @@
+{
+  "schema_version": 1,
+  "scope": "quarter_hour_bound_nonempty_row",
+  "source_evidence_sha256": "35e2ee3299f14847bab023b84eda16b6bc4c489da8a2b047e436993b8e86f4e8",
+  "profiles": {
+    "p_power_text": {"field_prefix": "p", "source_value_kind": "numeric_string", "sample_ui_unit": "MW"},
+    "v_power_number": {"field_prefix": "v", "source_value_kind": "json_number", "sample_ui_unit": "MW"},
+    "v_price_text": {"field_prefix": "v", "source_value_kind": "numeric_string", "sample_ui_unit": "元/MWh"}
+  },
+  "menus": {
+    "HL002": "p_power_text",
+    "HL004": "p_power_text",
+    "HL014": "p_power_text",
+    "HL020": "v_power_number",
+    "HL021": "v_power_number",
+    "HL024": "v_price_text",
+    "HL025": "v_price_text",
+    "HL031": "p_power_text",
+    "HL040": "p_power_text",
+    "HL041": "p_power_text",
+    "HL042": "p_power_text",
+    "HL044": "p_power_text",
+    "HL045": "p_power_text",
+    "HL046": "p_power_text",
+    "HL047": "p_power_text",
+    "HL048": "p_power_text",
+    "HL049": "p_power_text",
+    "HL050": "p_power_text",
+    "HL051": "p_power_text",
+    "HL052": "p_power_text",
+    "HL062": "v_price_text",
+    "HL063": "v_price_text"
+  }
+}

@@ -1,0 +1,33 @@
+{
+  "schema_version": 1,
+  "scope": "large_bound_nonempty_table",
+  "source_evidence_sha256": "b6ef6f89aa867ebf1afc3a63ebc78c905444b85d3f5bbef483a546c7c0d0b866",
+  "profiles": {
+    "two_hour_grid": {
+      "layout": "two_hour_grid",
+      "dom_source_fields": ["ID", "DEVICE", "V0200", "V0400", "V0600", "V0800", "V1000", "V1200", "V1400", "V1600", "V1800", "V2000", "V2200", "V2400"],
+      "dom_only_empty_columns": [],
+      "source_period_echo": false
+    },
+    "directional_limits": {
+      "layout": "directional_limits",
+      "dom_source_fields": ["ID", "DEV", "F_LIMIT", "R_LIMIT"],
+      "dom_only_empty_columns": [5, 6, 7],
+      "source_period_echo": false
+    },
+    "selected_month_30_day_columns": {
+      "layout": "selected_month_30_day_columns",
+      "dom_source_fields": ["PLANTNAME", "GENERATORNAME", "DYEAR", "DMONTH", "CAPACITY", "D01", "D02", "D03", "D04", "D05", "D06", "D07", "D08", "D09", "D10", "D11", "D12", "D13", "D14", "D15", "D16", "D17", "D18", "D19", "D20", "D21", "D22", "D23", "D24", "D25", "D26", "D27", "D28", "D29", "D30"],
+      "dom_only_empty_columns": [],
+      "source_period_echo": true,
+      "sample_calendar_days": 31,
+      "complete_month_verified": false
+    }
+  },
+  "menus": {
+    "HL054": "two_hour_grid",
+    "HL055": "directional_limits",
+    "HL056": "directional_limits",
+    "HL065": "selected_month_30_day_columns"
+  }
+}

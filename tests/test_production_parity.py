@@ -3,6 +3,7 @@ import json
 import os
 import unittest
 from argparse import Namespace
+from datetime import date
 from unittest.mock import patch
 
 from pmos import cli
@@ -12,10 +13,15 @@ from pmos.pacing import Policy, PolicyError
 from pmos.periods import previous as periods_previous, today
 from pmos.validate import Response
 
-from helpers import Clock, FakeTransport, TempDir, dataset, envelope, excel, make_province
+from helpers import Clock, FakeTransport, TempDir, dataset, envelope, excel, frozen_calendar, make_province
 
-TODAY = today().isoformat()
+FIXTURE_DAY = date(2026, 11, 25)
+TODAY = FIXTURE_DAY.isoformat()
 PREVIOUS_DAY = periods_previous("day", TODAY)
+
+
+def setUpModule():
+    unittest.enterModuleContext(frozen_calendar(FIXTURE_DAY))
 
 
 def native(dataset_id):

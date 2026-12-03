@@ -1,0 +1,173 @@
+<!doctype html>
+<!-- Synthetic Vue-shaped disclosure UI for the directory evidence loopback test. -->
+<meta charset="utf-8"><link rel="icon" href="data:,"><title>Directory evidence fixture</title>
+<header>Disclosure</header><div id="aside">Menu</div><main id="report" hidden>
+  <button type="button" id="query">查 询</button>
+  <div class="el-pagination">1</div>
+  <div class="el-table"><div class="el-table__empty-text">暂无数据</div><div class="el-table__body"></div></div>
+</main>
+<script>
+const mode = '__MODE__';
+const formal = mode.startsWith('formal');
+const formalMember = mode.startsWith('formal_member');
+const cold = mode.startsWith('cold');
+const member = mode.startsWith('member') || formalMember;
+const memberAnchor = mode.startsWith('member_anchor') || formalMember;
+const menu = member ? '__MEMBER_MENU__' : 'directory';
+const configPath = '/px-settlement-infpubquery/ipParameterConfiguration/getByCondition' + (member ? '' : 'ByPublishType');
+const targetPath = member ? '/px-settlement-infpubquery/ipMembersDisclosureNew/queryMembersDisApply' :
+  '/px-settlement-infpubquery/ipDisclosureApply/getData';
+const entryPath = '/px-settlement-infpubquery/ipHomeMenu/queryParent';
+const changeTypePath = '/px-settlement-infpubquery/ipHomeMenu/changeInformationTypeIdNew';
+const rollNoticePath = '/px-settlement-infpubquery/ipNoticeApply/getRollNoticeApplyData';
+const attachmentPath = '/px-settlement-infpubmeex/fileService/download';
+const post = (path, body) => fetch(path, {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body)});
+const opaque = {publicKey: 'synthetic', authKey: {sm2: 'synthetic', sm4: 'synthetic'}};
+
+const root = document.querySelector('#report');
+root.style.minHeight = '28px';
+const pagerElement = root.querySelector('.el-pagination');
+if (mode.startsWith('empty') || mode === 'stale_empty' || formal) pagerElement.hidden = true;
+const pager = {$options: {name: 'ElPagination'}, $el: root.querySelector('.el-pagination'),
+  internalCurrentPage: 1, internalPageSize: 20, total: pagerElement.hidden ? 0 : 99};
+const table = {$options: {name: 'ElTable'}, $el: root.querySelector('.el-table'), $props: {data: []}, store: {states: {data: []}}};
+const model = () => ({pageInfo: {pageNum: 1, pageSize: 20},
+  data: member ? {memberType: memberAnchor ? '' : 'synthetic-member', memberName: ''} : {menuId: menu}});
+const view = {$options: {name: member ? 'marketShowQueryZHC' : 'operationOrganizationQuery'},
+  $children: [pager, table], $el: root, $data: {queryParam: model()}};
+root.__vue__ = view;
+const base = {level: 0};
+const branch = {level: 1, parent: base, data: {guid: 'branch', label: 'Branch'}, expanded: false, expand() {
+  boot.expansions++;
+  if (cold) setTimeout(() => {
+    this.expanded = true;
+    if (mode === 'cold_hold_branch') document.body.dataset.stoppedBranch = 'expanded';
+  }, 1200);
+  else this.expanded = true;
+}};
+const nested = mode === 'cold_hold_branch';
+const subbranch = {level: 2, parent: branch, data: {guid: 'subbranch', label: 'Subbranch'}, expanded: false,
+  expand() { boot.expansions++; this.expanded = true; }};
+const leafParent = nested ? subbranch : branch;
+const leaf = {level: nested ? 3 : 2, parent: leafParent, data: {guid: menu, label: 'Report'}};
+const neighbor = {level: leaf.level, parent: leafParent, data: {guid: 'neighbor', label: 'Neighbor'}};
+leafParent.data.children = [leaf.data, neighbor.data];
+if (nested) branch.data.children = [subbranch.data];
+let selected = mode === 'already_selected' ? leaf : neighbor;
+if (mode === 'already_selected') {
+  root.hidden = false;
+  view.viewId = menu;
+}
+const header = {$options: {name: 'chHeader'}, menuBoxObj: cold ? null : {fixture: [branch.data]}};
+document.querySelector('header').__vue__ = header;
+const boot = {ready: !cold, clicks: 0, expansions: 0};
+const tree = {lazy: true, getCurrentNode: () => selected.data,
+  getNode: id => boot.ready ? [branch, ...(branch.expanded ? [
+    ...(nested ? [subbranch] : []), ...(leafParent.expanded ? [leaf, neighbor] : []),
+  ] : [])].find(node => node.data.guid === id) : null};
+const treeElement = document.createElement('div');
+treeElement.textContent = 'Synthetic tree';
+document.querySelector('#aside').append(treeElement);
+tree.$el = treeElement;
+treeElement.__vue__ = tree;
+if (cold) post(entryPath, opaque).then(response => response.json()).then(() => {
+  header.menuBoxObj = {fixture: [branch.data]};
+  // The permission tree exists before the live widget has nodes. This delay
+  // outlasts the old entry check, which used configuration alone.
+  setTimeout(() => post(changeTypePath, opaque).then(response => response.json()).then(reply => {
+    boot.ready = reply.data[0].ready === true;
+  }).catch(() => {}), 800);
+}).catch(() => {});
+if (mode === 'unrelated_config') {
+  const timer = setInterval(() => {
+    if (selected !== leaf) return;
+    clearInterval(timer);
+    post(configPath, opaque).catch(() => {});
+  }, 20);
+}
+document.querySelector('#aside').__vue__ = {$options: {name: 'chAside'}, $el: document.querySelector('#aside'),
+  $refs: {tree}, decryData: roots => roots, handleNodeClick(data, node) {
+    boot.clicks++;
+    if (!memberAnchor && !['cold_stale_tree', 'missing_view_id_stale_tree'].includes(mode)) selected = node;
+    root.hidden = false;
+    if (mode === 'member_anchor_wrong_view') view.viewId = neighbor.data.guid;
+    else if (!memberAnchor && !mode.startsWith('missing_view_id')) view.viewId = mode === 'wrong_view_id' ? neighbor.data.guid : data.guid;
+    view.$data.queryParam = model();
+    if (mode === 'formal_wrong_model') view.$data.queryParam.data.menuId = neighbor.data.guid;
+    if (mode === 'unrelated_config') return;
+    if (mode === 'cold_stale_tree') post(targetPath, opaque).catch(() => {});
+    if (cold) {
+      // A second reviewed initialization route starts in the actual leaf
+      // action. Try a near match too; only the exact POST may reach the wire.
+      post(rollNoticePath + '?fixture=private', opaque).catch(() => {});
+      post('/synthetic/unlisted', opaque).catch(() => {});
+      post(rollNoticePath, opaque).catch(() => {});
+    }
+    setTimeout(() => post(configPath, opaque).then(response => response.json()).then(reply => {
+      if (mode === 'formal_replaced_on_config') root.__vue__ = {...view};
+      if (memberAnchor) {
+        view.$data.queryParam.data.memberType = mode === 'member_anchor_model_missing' ? '' :
+          mode === 'member_anchor_model_wrong' ? 'wrong-member' : reply.data[0]?.memberType;
+        if (mode === 'member_anchor_replaced') root.__vue__ = {...view};
+      }
+      document.body.dataset.configured = 'yes';
+      // A menu's automatic query has its own initiator, even with the same URL.
+      return post(targetPath, member ? view.$data.queryParam : formal ? {...opaque, fixture: 'default'} : opaque);
+    }).catch(() => {}), 20);
+  }};
+
+function render(reply) {
+  const rows = reply.data?.list || [];
+  pager.total = ['empty_no_ui', 'formal_no_ui'].includes(mode) ? 9 : (reply.data?.total ?? 0);
+  if (mode === 'empty_no_ui' || formal && pager.total > 0) pagerElement.hidden = false;
+  table.$props.data = table.store.states.data = rows;
+  const body = table.$el.querySelector('.el-table__body');
+  body.replaceChildren(...rows.map(() => {
+    const row = document.createElement('div');
+    row.className = 'el-table__row';
+    row.textContent = 'Synthetic row';
+    return row;
+  }));
+  table.$el.querySelector('.el-table__empty-text').hidden = rows.length !== 0;
+  if (formalMember && pager.total > 0) {
+    const pages = Math.ceil(pager.total / pager.internalPageSize);
+    const here = pager.internalCurrentPage;
+    pagerElement.innerHTML = `<ul class="el-pager"><li class="number active">${here}</li></ul>
+      <button class="btn-next" type="button" ${here < pages ? '' : 'disabled'}>Next</button>`;
+    pagerElement.querySelector('.btn-next').addEventListener('click', () => {
+      pager.internalCurrentPage = here + 1;
+      view.$data.queryParam.pageInfo.pageNum = here + 1;
+      post(targetPath, view.$data.queryParam).then(response => response.json()).then(render).catch(() => {});
+    });
+  }
+}
+document.querySelector('#query').addEventListener('click', () => {
+  const body = member ? view.$data.queryParam : formal ? {...opaque, fixture: 'explicit'} : opaque;
+  const mask = document.createElement('div');
+  if (formal) {
+    mask.className = 'el-loading-mask';
+    mask.textContent = 'Loading';
+    root.append(mask);
+  }
+  if (mode === 'formal_wire_model_changed') view.$data.queryParam.pageInfo.pageNum = 2;
+  if (cold) post(rollNoticePath, opaque).catch(() => {});  // Cannot use the init allowlist in the query phase.
+  if (mode.endsWith('wire_mismatch')) {
+    post(targetPath, {...body, data: {memberType: 'other-member'}}).catch(() => {});
+    return;
+  }
+  const send = () => post(targetPath, body).then(response => response.json()).then(reply => {
+    if (mode === 'stale_empty') root.__vue__ = {...view};
+    render(reply);
+  }).catch(() => {}).finally(() => mask.remove());
+  if (mode === 'duplicate') send();
+  if (mode === 'rows') fetch(attachmentPath).catch(() => {});
+  if (mode === 'child') {
+    const frame = document.createElement('iframe');
+    frame.src = '/child-config';
+    frame.hidden = true;
+    root.append(frame);
+  }
+  send();
+  if (mode === 'formal_duplicate') setTimeout(() => post(targetPath, {...body, fixture: 'duplicate'}).catch(() => {}), 150);
+});
+</script>

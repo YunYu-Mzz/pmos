@@ -127,6 +127,22 @@ def normalized_period(value: dict) -> dict:
     raise ValueError("explicit_period_kind_required")
 
 
+def period_matches(period: object, kind: str, expected: dict) -> bool:
+    """Compare a recorded period string to the canonical task identity."""
+    if not isinstance(period, str):
+        return False
+    if kind == "native_open_range":
+        value = {"kind": kind, "start": period, "end": None}
+    elif kind == "request_anchor":
+        value = {"kind": kind, "anchor": period}
+    else:
+        value = {"kind": kind, "label": period}
+    try:
+        return normalized_period(value) == expected
+    except (ValueError, OverflowError):
+        return False
+
+
 @dataclass(frozen=True)
 class TaskIdentity:
     province: str
@@ -191,3 +207,15 @@ class ParsedArtifact:
         return {"rows": len(self.rows), "empty": self.empty, "pagination": self.pagination,
                 "unit": self.unit, "semantic_state": self.semantic_state,
                 "full_dataset_coverage_verified": False}
+
+
+@dataclass(frozen=True)
+class ParsedDirectoryEmpty(ParsedArtifact):
+    """Empty first page backed by this formal attempt's configuration, wire and UI."""
+
+
+@dataclass(frozen=True)
+class VerifiedEmptyPlaceholder(ParsedArtifact):
+    """A reviewed source sentinel was matched, with no business rows."""
+
+    semantic_state: str = "reviewed_placeholder_empty"

@@ -1,0 +1,214 @@
+{
+  "id": "HL056",
+  "name": "现货处_实时出清断面约束阻塞情况",
+  "status": "enabled",
+  "period": {
+    "kind": "day",
+    "start": "2026-01-01",
+    "end": "today",
+    "lag_days": 1
+  },
+  "request": {
+    "transport": "component",
+    "method": "POST",
+    "frame": "/pxf-dif-settlement-outnetpub/#/pxf-dif-settlement-outnetpub/pdblj/report/PdbljReport056",
+    "path": "/px-dif-settlement-infpubquery/pdbljReportController/pdbljReport056",
+    "existing_frame_only": true,
+    "component": "*",
+    "match": {
+      "__pmosHeilongjiangDataset": "HL056"
+    },
+    "call": "__pmosHeilongjiangQuery",
+    "prepare": [
+      {
+        "script": "heilongjiang_bind_query",
+        "args": {
+          "dataset": "HL056",
+          "title": "现货处_实时出清断面约束阻塞情况",
+          "component": null,
+          "documentPath": "/pxf-dif-settlement-outnetpub/",
+          "route": "/pxf-dif-settlement-outnetpub/pdblj/report/PdbljReport056",
+          "menuIdentitySha256": "3b0d0f21e8c0862800662804bd94a31b92de5d6122acab544d0a7ab9ba418707",
+          "periodKind": "day",
+          "preparePeriod": "{date}",
+          "preparePageSize": null,
+          "dateLabels": [
+            "选择日期"
+          ],
+          "queryText": "查 询",
+          "wirePageFields": null
+        }
+      }
+    ],
+    "match_request_body": {
+      "date": "{date}"
+    },
+    "args": [
+      "{date}",
+      1,
+      null
+    ]
+  },
+  "response": {
+    "kind": "json"
+  },
+  "source": {
+    "schema": "heilongjiang-dataset-source/1",
+    "batch": "HL2-B05",
+    "inventory_id": "HL056",
+    "inventory_coverage": "bound_nonempty",
+    "alias_of": null,
+    "parser": "pmos.adapters.heilongjiang.decode_candidate",
+    "decoder_contract": {
+      "profile": "large_tables",
+      "reviewed_profile": {
+        "schema_version": 1,
+        "scope": "large_bound_nonempty_table",
+        "menus": {
+          "HL056": "directional_limits"
+        },
+        "profiles": {
+          "directional_limits": {
+            "layout": "directional_limits",
+            "allow_repeated_display_row": true,
+            "dom_source_fields": [
+              "ID",
+              "DEV",
+              "F_LIMIT",
+              "R_LIMIT"
+            ],
+            "dom_only_empty_columns": [
+              5,
+              6,
+              7
+            ],
+            "source_period_echo": false
+          }
+        }
+      }
+    },
+    "request_identity_sha256": "c203d39f050ea20a90f3f74fc99a126c8fd2939b27adc246612ca491db0b74aa",
+    "request_shape_refs": [
+      "HL056-OP01",
+      "HL056-OP02",
+      "HL056-OP03"
+    ],
+    "backfill_window": [
+      "2026-01-01",
+      "2026-11-23"
+    ],
+    "period_start_basis": "requested_backfill_start_only",
+    "reviewed_scope_count": null,
+    "loaded_option_product_scenario": 1,
+    "primary_actions_one_condition": 327,
+    "runtime_binding_pending": true,
+    "open_evidence": [
+      "formal_sample_attempt",
+      "runtime_navigation_and_response_binding",
+      "wire_date_format_not_retained",
+      "business_period_start",
+      "router_document_path_and_selected_tab_runtime_check"
+    ],
+    "originals": [
+      {
+        "sha256": "3ede125bc3a2641b18cd1dd59359cd9974031deb32cd04f62e79dec782a19b4c",
+        "receipt_sha256": "2b6cd131062c8525f2636f2c5dc3410e5cd4a51168a50012252f46c5c9b563df",
+        "survey_attempt": "resume-numeric-b03b-HL056-q01",
+        "expected_rows": 69,
+        "image_sha256": "7ff1dca93f1041097e91066a377f6574c43db4e99941220bcf11b56e7aee397c",
+        "selected_period": "2026-11-19",
+        "historical_book_page": 45
+      }
+    ],
+    "menu_path": [
+      "省内现货披露",
+      "现货处_实时出清断面约束阻塞情况"
+    ],
+    "menu_identity_sha256": "3b0d0f21e8c0862800662804bd94a31b92de5d6122acab544d0a7ab9ba418707",
+    "binding_evidence": {
+      "structure_receipt": "query-attempts/resume-numeric-b03b-HL056-q01.json",
+      "structure_receipt_sha256": "2b6cd131062c8525f2636f2c5dc3410e5cd4a51168a50012252f46c5c9b563df",
+      "navigation": "portal_menu_and_visible_iframe",
+      "route_source": "HL-1-goal-normalized-menu-tree-01-packet.json@0d7580e73b760ab0a2ac654fc2d921be17bb35baad82396ac894f0d422293703",
+      "query_fields": {
+        "date": "string"
+      },
+      "date_fields": [
+        "date"
+      ],
+      "form_date_format": "YYYY-MM-DD",
+      "rebound_empty_response_endpoint_from_query_window": false,
+      "wire_date_format_status": "待线上确认",
+      "pager_choices": [],
+      "page_size_basis": "unpaginated_flat_response_no_native_pager",
+      "historical_pager_size": null,
+      "historical_response_page_size": null,
+      "scope_controls": [],
+      "row_field_sets": [
+        [
+          "DEV",
+          "F_LIMIT",
+          "ID",
+          "R_LIMIT"
+        ]
+      ],
+      "same_endpoint_schema_donors": [],
+      "date_label_basis": "controls_after.label can be a form label, ARIA label or placeholder"
+    },
+    "empty_response_policy": "continue"
+  },
+  "history": [
+    {
+      "at": "2026-11-23",
+      "action": "candidate_created",
+      "original_sha256": "3ede125bc3a2641b18cd1dd59359cd9974031deb32cd04f62e79dec782a19b4c",
+      "screenshot_sha256": "7ff1dca93f1041097e91066a377f6574c43db4e99941220bcf11b56e7aee397c",
+      "replay": {
+        "attachment_references": 0,
+        "business_total_and_units_verified": false,
+        "first_and_last_match_original": true,
+        "native_comparison": "all_rows_match_bound_native_table",
+        "numeric_source_values_preserved": true,
+        "original_sha256": "3ede125bc3a2641b18cd1dd59359cd9974031deb32cd04f62e79dec782a19b4c",
+        "private_replay_sha256": "4791f148ba30f68652f142d50df03667ae071a57940a9c47626daf4ab1fb7118",
+        "screenshot_count": 2,
+        "source_bytes": 5301,
+        "source_rows": 69,
+        "source_value_counts": {
+          "negative": 17,
+          "null": 0,
+          "zero": 52
+        },
+        "status": "parsed"
+      },
+      "formal_attempt": null
+    },
+    {
+      "at": "2026-11-23",
+      "action": "offline_native_binding_replayed",
+      "receipt_sha256": "2b6cd131062c8525f2636f2c5dc3410e5cd4a51168a50012252f46c5c9b563df",
+      "original_sha256": "3ede125bc3a2641b18cd1dd59359cd9974031deb32cd04f62e79dec782a19b4c",
+      "screenshot_sha256": "7ff1dca93f1041097e91066a377f6574c43db4e99941220bcf11b56e7aee397c",
+      "rows": 69,
+      "screenshot_count": 2,
+      "comparison": "all_rows_match_bound_native_table",
+      "historical_native_page_size": null,
+      "historical_response_page_size": null,
+      "candidate_page_size": null,
+      "page_size_basis": "unpaginated_flat_response_no_native_pager",
+      "same_endpoint_schema_donors": [],
+      "reviewed_row_field_set_count": 1,
+      "formal_attempt": null
+    },
+    {
+      "at": "2026-11-24",
+      "action": "offline_date_control_matching_aligned",
+      "note": "按侦察记录的顺序识别日期控件标签，统一空白匹配。保留原请求字段和候选格式，线上日期格式待确认。"
+    },
+    {
+      "at": "2026-11-24T23:54:44+08:00",
+      "event": "enabled",
+      "force_reason": "试运行后全部上线 (Recommended)"
+    }
+  ]
+}

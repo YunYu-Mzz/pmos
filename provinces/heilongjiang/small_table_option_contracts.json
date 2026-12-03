@@ -1,0 +1,15 @@
+{
+  "HL002": {"wire_field": "sysName"},
+  "HL006": {"wire_field": "name", "observed_wire_type": "null"},
+  "HL009": {
+    "wire_field": "name",
+    "observed_wire_type": "null",
+    "scoped_decoder": "quarter_hour_numeric_strings",
+    "scoped_decoder_source_sha256": "762a07b5e8a2475ee2dd695adc419ee1e2e11996d6534d713f79dd9ed08b3e02"
+  },
+  "HL042": {"wire_field": "name"},
+  "HL046": {"wire_field": "name", "list_suffix": "NameList", "list_value_field": "NAME"},
+  "HL051": {"wire_field": "dataName", "list_suffix": "DataNameList", "list_value_field": "dataName"},
+  "HL052": {"wire_field": "dataName", "list_suffix": "DataNameList", "list_value_field": "dataName"},
+  "HL060": {"wire_field": "name", "list_suffix": "NameList", "list_value_field": "NAME"}
+}

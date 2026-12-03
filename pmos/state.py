@@ -6,6 +6,8 @@ response bodies or raw exception text.
 """
 from __future__ import annotations
 
+from contextlib import contextmanager
+import fcntl
 import json
 import os
 import re
@@ -18,10 +20,16 @@ from .fsretry import eperm_retry
 from .periods import CHINA
 
 CODE = re.compile(r"[a-z][a-z0-9_]{0,79}")
+PAGE_CURSOR = "page_cursor"
+LAST_PAGE_CURSOR = "last_page_cursor"
 
 
 class StateError(ValueError):
     pass
+
+
+def cursor_matches(cursor, dataset, period, scope):
+    return bool(cursor) and (cursor.get("dataset"), cursor.get("period"), cursor.get("scope")) == (dataset, period, scope)
 
 
 def now_iso() -> str:
@@ -45,6 +53,13 @@ class StateStore:
 
     def read(self, name: str, default: Any = None) -> Any:
         return eperm_retry(self._read, name, default)
+
+    def collection_cursor(self, dataset, period, scope):
+        for name in (PAGE_CURSOR, LAST_PAGE_CURSOR):
+            cursor = self.read(name)
+            if cursor_matches(cursor, dataset, period, scope):
+                return cursor
+        return {}
 
     def _read(self, name: str, default: Any) -> Any:
         path = self.path(name)
@@ -71,6 +86,23 @@ class StateStore:
 
     def remove(self, name: str) -> None:
         eperm_retry(self.path(name).unlink, missing_ok=True)
+
+    @contextmanager
+    def _edit_state_map(self, name):
+        # Serialize changes from the worker and operator commands.
+        descriptor = os.open(self.root / f".{name}.lock", os.O_CREAT | os.O_RDWR, 0o600)
+        try:
+            fcntl.flock(descriptor, fcntl.LOCK_EX)
+            before = self.read(name, {}) or {}
+            after = dict(before)
+            yield after
+            if after != before:
+                self.write(name, after)
+        finally:
+            os.close(descriptor)
+
+    def edit_dataset_holds(self):
+        return self._edit_state_map("dataset_holds")
 
     def event(self, phase: str, **fields: Any) -> dict:
         record = {"at": now_iso(), "phase": code(phase, "phase"), **fields}

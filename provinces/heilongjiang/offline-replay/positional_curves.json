@@ -1,0 +1,12 @@
+{
+  "schema_version": 1,
+  "scope": "bound_positional_96_source_fields_only",
+  "source_evidence_sha256": "b8f923fd23b129ea0df97b4b5c9915aee7821b19e098a171822f1b5072a99e3f",
+  "profiles": {
+    "h_numeric_slots": {"field_prefix": "h", "source_value_kind": "json_number"}
+  },
+  "menus": {
+    "HL022": "h_numeric_slots",
+    "HL030": "h_numeric_slots"
+  }
+}

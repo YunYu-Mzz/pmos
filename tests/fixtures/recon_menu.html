@@ -1,0 +1,42 @@
+<!doctype html><meta charset="utf-8"><title>合成侦察夹具</title>
+<style>body{font:16px sans-serif}button,input{margin:8px}table{width:600px;border-collapse:collapse}td,th{border:1px solid #aaa;padding:12px}.el-select{display:inline-block;border:1px solid #aaa;padding:6px}</style>
+<script type="application/json" id="fixture-menus">[{"id":"root","title":"合成目录","children":[{"id":"m1","title":"合成报表","path":"#/first"},{"id":"m2","title":"合成公告","path":"#/second"}]}]</script>
+<nav role="menu"><button class="el-menu-item" data-menu-id="m1" data-route="#/first">合成报表</button><button class="el-menu-item" data-menu-id="m2" data-route="#/second">合成公告</button></nav>
+<h1>合成报表</h1><label>日期<input type="date" value="2020-01-02" aria-label="日期"></label>
+<div class="el-select" id="loaded-select">合成选项 A</div><div class="el-select" id="lazy-select">需交互加载</div>
+<section data-observe-data><table><tr><th>合成字段</th><th>数值</th></tr><tr><td>夹具</td><td>1</td></tr></table></section>
+<div class="el-pagination">1 / 2</div><button>导出</button>
+<script>
+  const loadedMenus=JSON.parse(document.getElementById('fixture-menus').textContent);
+  window.fixtureMountOnRead=false;
+  Object.defineProperty(window,'__MENU_TREE__',{get(){
+    if(window.fixtureMountOnRead){window.fixtureMountOnRead=false;fetch('./mount.json',{method:'POST',body:'{}'}).catch(()=>{});}
+    return loadedMenus;
+  }});
+  document.querySelector('#loaded-select').__vue__={value:'synthetic-option',options:[{currentLabel:'合成选项 A',value:'synthetic-option'}],$options:{name:'ElSelect'}};
+  document.querySelector('#lazy-select').__vue__={value:null,options:[],$options:{name:'ElSelect'}};
+  for(const button of document.querySelectorAll('.el-menu-item')) button.onclick=()=>{
+    location.hash=button.dataset.route.slice(1);
+    fetch('./data.json',{method:'POST',body:JSON.stringify({station:'某某电厂合成请求值',period:'1999-07-13'})}).catch(()=>{});
+  };
+  window.dropdownClicks=0;
+  for(const select of document.querySelectorAll('.el-select'))select.onclick=()=>{window.dropdownClicks++;fetch('./lazy.json').catch(()=>{});};
+  // Finite synthetic polling: local JSON only, never a real site or an owner timer.
+  window.startFixtureBackground=paths=>{
+    let sent=0;
+    window.fixtureBackgroundTimer=setInterval(()=>{
+      fetch(paths[sent%paths.length],{method:'POST',body:'{}'}).catch(()=>{});
+      if(++sent===6)clearInterval(window.fixtureBackgroundTimer);
+    },40);
+  };
+  window.startFixtureCancelledRequest=()=>{
+    window.fixtureController=new AbortController();
+    window.fixtureCancelName=null;
+    window.fixtureCancelledResult=fetch('./cancelled.json',{method:'POST',body:'{}',signal:window.fixtureController.signal})
+      .then(()=>{window.fixtureCancelName='unexpected_response';},error=>{
+        window.fixtureCancelName=error.name;
+        for(let i=0;i<2;i++)fetch('/px-gateway/exception/sendError',{method:'POST',body:'{"error":"synthetic-page-cancellation"}'})
+          .catch(()=>{});
+      });
+  };
+</script>

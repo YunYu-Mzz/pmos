@@ -13,3 +13,6 @@ pmos = "pmos.cli:main"
 
 [tool.setuptools]
 packages = ["pmos", "pmos.browser", "pmos.adapters"]
+
+[tool.setuptools.package-data]
+"pmos.browser" = ["response_pinned_directory.js", "navigation_attachment_controls.js", "navigation_attachment_action.js", "popup_cdp.mjs"]

@@ -1,0 +1,94 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<title>吉林合成菜单</title>
+<body><div id="app"></div></body>
+<script>
+const app = document.querySelector('#app');
+const entry = location.pathname === '/';
+const tree = document.createElement('div');
+tree.className = 'el-tree';
+const header = document.createElement('header');
+app.append(header, tree);
+let current;
+let counter = Math.floor(performance.timeOrigin);
+let currentFrame;
+let wrappers = new Map();
+const native = {$options: {name: 'FixtureView'}, $children: [], queryParam: {pageInfo: {pageNum: 1, pageSize: 1}},
+                queryData() {}, infoCode: 'publication'};
+const aside = {$options: {name: 'chAside'}, $children: [], viewName: null, viewCode: null};
+app.__vue__ = {$options: {name: 'Shell'}, $children: [aside, native]};
+const vm = tree.__vue__ = {
+  props: {label: 'label', children: 'nextNode'},
+  getNode: row => wrappers.get(row),
+  getCurrentNode: () => current,
+  $nextTick: callback => queueMicrotask(callback)
+};
+function render(labels) {
+  wrappers = new Map();
+  current = null;
+  tree.replaceChildren();
+  const leaf = {label: labels.at(-1), guid: String(++counter), infoCode: 'publication'};
+  const rows = new URLSearchParams(location.hash.split('?')[1]).has('duplicate') ?
+    [leaf, {...leaf, guid: String(++counter)}] : [leaf];
+  function build(path, leaves) {
+    return path.length ? [{currentNode: {name: path[0], id: ++counter}, nextNode: build(path.slice(1), leaves)}] : leaves;
+  }
+  vm.data = build(labels.slice(0, -1), rows);
+  function renderNode(data, parent) {
+    const node = {data, parent, level: (parent?.level || 0) + 1, expanded: false,
+                  expand() { this.expanded = true; }};
+    wrappers.set(data, node);
+    const element = document.createElement('div');
+    element.className = 'el-tree-node';
+    const item = document.createElement('div');
+    item.className = 'el-tree-node__content';
+    item.textContent = data.label || data.currentNode.name;
+    element.__vue__ = {node};
+    element.append(item);
+    for (const child of data.nextNode || []) element.append(renderNode(child, node));
+    if (!data.nextNode) item.onclick = () => {
+      current = data;
+      if (data.label === '电力市场政策') {
+        currentFrame?.remove();
+        native.viewId = data.guid;
+        aside.viewName = 'FixtureView';
+        aside.viewCode = 'publication';
+        native.$el = document.querySelector('#publication') || document.createElement('section');
+        native.$el.id = 'publication';
+        native.$el.innerHTML = '<table><tbody><tr><td>公告</td></tr></tbody></table><div class="el-pagination">1</div>';
+        app.append(native.$el);
+        fetch('/dictionary', {method:'POST'}).catch(() => {});
+        return;
+      }
+      currentFrame?.remove();
+      currentFrame = document.createElement('iframe');
+      currentFrame.src = '/fixture-report/#/shared?leaf=' + encodeURIComponent(data.guid);
+      app.append(currentFrame);
+      if (new URLSearchParams(location.hash.split('?')[1]).has('frames')) {
+        const second = currentFrame.cloneNode();
+        app.append(second);
+      }
+    };
+    return element;
+  }
+  for (const data of vm.data) tree.append(renderNode(data));
+}
+if (entry) {
+  render(['信息披露', '省内现货信息披露', '系统负荷预测（月）']);
+} else {
+  for (const [category, label] of Object.entries({
+    '供需与约束': '检修计划', '电网运行': '检修执行', '政策规则': '电力市场政策'
+  })) {
+    const button = document.createElement('button');
+    button.setAttribute('role', 'menuitem');
+    button.textContent = category;
+    button.onclick = () => {
+      render([category, label]);
+      fetch('/dictionary', {method:'POST'}).catch(() => {});
+    };
+    header.append(button);
+  }
+  fetch('/home-load', {method:'POST'}).catch(() => {});
+}
+</script>

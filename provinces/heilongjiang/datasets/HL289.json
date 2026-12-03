@@ -1,0 +1,301 @@
+{
+  "id": "HL289",
+  "name": "电力用户信息",
+  "status": "enabled",
+  "period": {
+    "kind": "snapshot"
+  },
+  "request": {
+    "transport": "component",
+    "method": "POST",
+    "frame": "/pxf-settlement-outnetpub/#/pxf-settlement-outnetpub/columnHomeLeftMenuNew",
+    "path": "/px-settlement-infpubquery/ipMembersDisclosureNew/queryMembersDisApply",
+    "existing_frame_only": true,
+    "component": "*",
+    "match": {
+      "__pmosHeilongjiangDataset": "HL289"
+    },
+    "call": "__pmosHeilongjiangQuery",
+    "prepare": [
+      {
+        "script": "heilongjiang_bind_query",
+        "args": {
+          "dataset": "HL289",
+          "title": "电力用户信息",
+          "component": "marketShowQueryZHC",
+          "documentPath": "/pxf-settlement-outnetpub/",
+          "route": "/pxf-settlement-outnetpub/columnHomeLeftMenuNew",
+          "menuIdentitySha256": "ffa51e2469f3dd970d2cd45751b31251dc7442ab46c238e625b134dfde9198a5",
+          "periodKind": "snapshot",
+          "preparePeriod": null,
+          "preparePageSize": 20,
+          "dateLabels": [],
+          "queryText": "查 询",
+          "wirePageFields": [
+            "pageInfo.pageNum",
+            "pageInfo.pageSize"
+          ]
+        }
+      }
+    ],
+    "args": [
+      null,
+      1,
+      20
+    ],
+    "pagination": {
+      "page": "args.1",
+      "page_size": 20,
+      "first_page": 1,
+      "records": "data.list",
+      "total": "data.total",
+      "max_pages": 10000
+    }
+  },
+  "response": {
+    "kind": "json"
+  },
+  "source": {
+    "schema": "heilongjiang-dataset-source/1",
+    "batch": "HL2-B18",
+    "inventory_id": "HL289",
+    "inventory_coverage": "bound_nonempty",
+    "alias_of": null,
+    "parser": "pmos.adapters.heilongjiang.decode_candidate",
+    "decoder_contract": {
+      "profile": "directory",
+      "field_sets": [
+        [
+          "attachment",
+          "author",
+          "authorChineseName",
+          "changeSituation",
+          "content",
+          "fday",
+          "fmonth",
+          "fquarter",
+          "fyear",
+          "generatorType",
+          "guid",
+          "informationId",
+          "isTop",
+          "keywords",
+          "marketId",
+          "memberType",
+          "operateDate",
+          "publishType",
+          "readAmount",
+          "sourceName",
+          "sourceType",
+          "state",
+          "title",
+          "uploadDepartment",
+          "week"
+        ]
+      ],
+      "reviewed_pagehelper_variant": true,
+      "directory_ownership": {
+        "mode": "response_pinned",
+        "query_model_sha256": "046419ca5ecebeb34fdfe9dde8106ccee5ce39f8e4dd115e8ef20b869f8bed82",
+        "configuration_path": "/px-settlement-infpubquery/ipParameterConfiguration/getByCondition",
+        "configuration_column": {
+          "array_path": "data",
+          "field": "memberType"
+        },
+        "member_record_key": "guid",
+        "response": {
+          "row_field": "memberType",
+          "column_sha256": "046419ca5ecebeb34fdfe9dde8106ccee5ce39f8e4dd115e8ef20b869f8bed82"
+        }
+      }
+    },
+    "request_identity_sha256": "1ba0f1e35a3828322b9f5882b0fb004716630dc2f6dda1246651e5ca64b436c0",
+    "request_shape_refs": [],
+    "backfill_window": [
+      "2026-01-01",
+      "2026-11-23"
+    ],
+    "period_start_basis": "not_dated",
+    "reviewed_scope_count": null,
+    "loaded_option_product_scenario": null,
+    "primary_actions_one_condition": 1,
+    "runtime_binding_pending": true,
+    "open_evidence": [
+      "formal_sample_attempt",
+      "runtime_navigation_and_response_binding",
+      "runtime_scope_selection_and_private_dictionary"
+    ],
+    "originals": [
+      {
+        "sha256": "3fc904877eeb51589a2683cf31bedbc2750de868360f24f812344d4b6d21aa0b",
+        "receipt_sha256": "50d49fd648315fcb5ed7bec31e2aec0600ff194d134b6a7002b4e406c12ce478",
+        "survey_attempt": "hl-bind-20261123-hl289",
+        "expected_rows": 20,
+        "image_sha256": "3959e72fbf9391f71f9decde1f5a519f7121c6b22e26b76902231ef95d632979",
+        "historical_book_page": 142
+      },
+      {
+        "sha256": "b5aa84d38b01ce6cf710afe64c8a4bf01d5b4202d1c8f8538d747e5f1529fd3d",
+        "receipt_sha256": "df28b07bee6444eaf908ec81764527b5a6c4515f67c123c872ac5fa721a39067",
+        "survey_attempt": "hl-native-pager-20261123-hl289",
+        "expected_rows": 804,
+        "page_size": 1000,
+        "screenshots": [
+          {
+            "kind": "full",
+            "sha256": "bd042295f9f150e363563bc1c07d30922287c5394763386b767188fd5adb97bc"
+          },
+          {
+            "kind": "area",
+            "sha256": "67cdf202861df634c35617f7aa8e4d9ab27211c2dfdcc43e3e8ed52bbc4445a8"
+          }
+        ]
+      }
+    ],
+    "menu_path": [
+      "综合披露",
+      "成员信息",
+      "电力用户信息"
+    ],
+    "menu_identity_sha256": "ffa51e2469f3dd970d2cd45751b31251dc7442ab46c238e625b134dfde9198a5",
+    "binding_evidence": {
+      "structure_receipt": "query-attempts/hl-bind-20261123-hl289.json",
+      "structure_receipt_sha256": "50d49fd648315fcb5ed7bec31e2aec0600ff194d134b6a7002b4e406c12ce478",
+      "navigation": "native_disclosure_menu",
+      "route_source": "rework-20261120/comprehensive-dom.json",
+      "query_fields": {
+        "data.memberType": "string",
+        "data.memberName": "string",
+        "data.infoCode": "array",
+        "data.time": "array",
+        "data.marketId": "string",
+        "data.generatorType": "array",
+        "data.marketCode": "string",
+        "pageInfo.pageNum": "number",
+        "pageInfo.pageSize": "number"
+      },
+      "date_fields": [],
+      "form_date_format": null,
+      "rebound_empty_response_endpoint_from_query_window": false,
+      "wire_date_format_status": "not_period_bound",
+      "pager_choices": [
+        20,
+        50,
+        100,
+        200,
+        500,
+        1000
+      ],
+      "page_size_basis": "followup_response_and_native_pager",
+      "historical_pager_size": 20,
+      "historical_response_page_size": 20,
+      "scope_controls": [
+        {
+          "label": "主体类型",
+          "type": "ElSelect",
+          "dictionary_sha256": "bd898d72f29d9ac8df9a8f524ce994ce794c2590b62aa93e442ec3cf7914c92e",
+          "observed_selection": "site_value"
+        }
+      ],
+      "row_field_sets": [
+        [
+          "attachment",
+          "author",
+          "authorChineseName",
+          "changeSituation",
+          "content",
+          "fday",
+          "fmonth",
+          "fquarter",
+          "fyear",
+          "generatorType",
+          "guid",
+          "informationId",
+          "isTop",
+          "keywords",
+          "marketId",
+          "memberType",
+          "operateDate",
+          "publishType",
+          "readAmount",
+          "sourceName",
+          "sourceType",
+          "state",
+          "title",
+          "uploadDepartment",
+          "week"
+        ]
+      ],
+      "same_endpoint_schema_donors": []
+    }
+  },
+  "history": [
+    {
+      "at": "2026-11-23",
+      "action": "candidate_created",
+      "original_sha256": "3fc904877eeb51589a2683cf31bedbc2750de868360f24f812344d4b6d21aa0b",
+      "screenshot_sha256": "3959e72fbf9391f71f9decde1f5a519f7121c6b22e26b76902231ef95d632979",
+      "replay": {
+        "attachment_references": 0,
+        "business_total_and_units_verified": false,
+        "first_and_last_match_original": true,
+        "native_comparison": "native_content_requires_review",
+        "numeric_source_values_preserved": true,
+        "original_sha256": "3fc904877eeb51589a2683cf31bedbc2750de868360f24f812344d4b6d21aa0b",
+        "private_replay_sha256": "aeb16a9538d76ede01095c5bc044f7767b3116180010dc569afd90c200d8dda8",
+        "screenshot_count": 1,
+        "source_bytes": 11279,
+        "source_rows": 20,
+        "source_value_counts": {
+          "negative": 0,
+          "null": 380,
+          "zero": 0
+        },
+        "status": "parsed"
+      },
+      "formal_attempt": null
+    },
+    {
+      "at": "2026-11-23",
+      "action": "replayed_largest_verified_page_size",
+      "rows": 804,
+      "page_size": 1000,
+      "original_sha256": "b5aa84d38b01ce6cf710afe64c8a4bf01d5b4202d1c8f8538d747e5f1529fd3d",
+      "receipt_sha256": "df28b07bee6444eaf908ec81764527b5a6c4515f67c123c872ac5fa721a39067",
+      "screenshots": [
+        {
+          "kind": "full",
+          "sha256": "bd042295f9f150e363563bc1c07d30922287c5394763386b767188fd5adb97bc"
+        },
+        {
+          "kind": "area",
+          "sha256": "67cdf202861df634c35617f7aa8e4d9ab27211c2dfdcc43e3e8ed52bbc4445a8"
+        }
+      ],
+      "source_total_covered": true,
+      "formal_attempt": null
+    },
+    {
+      "at": "2026-11-23",
+      "action": "offline_native_binding_replayed",
+      "receipt_sha256": "50d49fd648315fcb5ed7bec31e2aec0600ff194d134b6a7002b4e406c12ce478",
+      "original_sha256": "3fc904877eeb51589a2683cf31bedbc2750de868360f24f812344d4b6d21aa0b",
+      "screenshot_sha256": "3959e72fbf9391f71f9decde1f5a519f7121c6b22e26b76902231ef95d632979",
+      "rows": 20,
+      "screenshot_count": 1,
+      "comparison": "native_content_requires_review",
+      "historical_native_page_size": 20,
+      "historical_response_page_size": 20,
+      "candidate_page_size": 1000,
+      "page_size_basis": "followup_response_and_native_pager",
+      "same_endpoint_schema_donors": [],
+      "reviewed_row_field_set_count": 1,
+      "formal_attempt": null
+    },
+    {
+      "at": "2026-11-24T23:54:44+08:00",
+      "event": "enabled",
+      "force_reason": "试运行后全部上线 (Recommended)"
+    }
+  ]
+}

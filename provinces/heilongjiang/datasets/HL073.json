@@ -1,0 +1,226 @@
+{
+  "id": "HL073",
+  "name": "临时信息",
+  "status": "enabled",
+  "period": {
+    "kind": "snapshot"
+  },
+  "request": {
+    "transport": "component",
+    "method": "POST",
+    "frame": "/pxf-settlement-outnetpub/#/pxf-settlement-outnetpub/InformationDisclosureRouter/temporaryInformation",
+    "path": "/px-settlement-infpubquery/ipPowergridInfoPubl/queryByTemp",
+    "existing_frame_only": true,
+    "component": "*",
+    "match": {
+      "__pmosHeilongjiangDataset": "HL073"
+    },
+    "call": "__pmosHeilongjiangQuery",
+    "prepare": [
+      {
+        "script": "heilongjiang_bind_query",
+        "args": {
+          "dataset": "HL073",
+          "title": "临时信息",
+          "component": null,
+          "documentPath": "/pxf-settlement-outnetpub/",
+          "route": "/pxf-settlement-outnetpub/InformationDisclosureRouter/temporaryInformation",
+          "menuIdentitySha256": "41819ee000e7992364ee803154740657e7ae5823a0a5c902faddd59fed35147f",
+          "periodKind": "snapshot",
+          "preparePeriod": null,
+          "preparePageSize": 20,
+          "dateLabels": [],
+          "queryText": "查 询",
+          "wirePageFields": [
+            "pageInfo.pageNum",
+            "pageInfo.pageSize"
+          ]
+        }
+      }
+    ],
+    "args": [
+      null,
+      1,
+      20
+    ],
+    "pagination": {
+      "page": "args.1",
+      "page_size": 20,
+      "first_page": 1,
+      "records": "data.list",
+      "total": "data.total",
+      "max_pages": 10000
+    }
+  },
+  "response": {
+    "kind": "json"
+  },
+  "source": {
+    "schema": "heilongjiang-dataset-source/1",
+    "batch": "HL2-B18",
+    "inventory_id": "HL073",
+    "inventory_coverage": "bound_empty_at_query",
+    "alias_of": null,
+    "parser": "pmos.adapters.heilongjiang.decode_candidate",
+    "decoder_contract": {
+      "profile": "directory",
+      "field_sets": [],
+      "reviewed_pagehelper_variant": true
+    },
+    "request_identity_sha256": "b6afd3c4c1339d2ad2afb162f057c8cbd86e3f9719c3de83cc55160a526c79b0",
+    "request_shape_refs": [
+      "HL073-OP01",
+      "HL073-OP02"
+    ],
+    "backfill_window": [
+      "2026-01-01",
+      "2026-11-23"
+    ],
+    "period_start_basis": "not_dated",
+    "reviewed_scope_count": null,
+    "loaded_option_product_scenario": null,
+    "primary_actions_one_condition": 1,
+    "runtime_binding_pending": true,
+    "open_evidence": [
+      "formal_sample_attempt",
+      "runtime_navigation_and_response_binding",
+      "wire_ui_page_size_discrepancy",
+      "largest_page_size_or_last_page_not_accepted",
+      "router_document_path_and_selected_tab_runtime_check",
+      "no_nonempty_original_at_same_endpoint",
+      "native_attachment_download_binding"
+    ],
+    "originals": [
+      {
+        "sha256": "49ccd307c2bc2f51331897c76ec909ad4360e66726f6373a8547e59fe311fa00",
+        "receipt_sha256": "9a68758e6fc68a1a9fef6af55f0aa0946848b755882aa4e30941d727dc0ad4b8",
+        "survey_attempt": "hl-portal-ready-20261123-hl073",
+        "expected_rows": 0,
+        "image_sha256": "9d6e92d3899643697c1adb337315090cc141aea1ed845168b81d6d11ba2e73d2"
+      }
+    ],
+    "menu_path": [
+      "信息披露",
+      "临时信息"
+    ],
+    "menu_identity_sha256": "41819ee000e7992364ee803154740657e7ae5823a0a5c902faddd59fed35147f",
+    "binding_evidence": {
+      "structure_receipt": "query-attempts/hl-portal-ready-20261123-hl073.json",
+      "structure_receipt_sha256": "9a68758e6fc68a1a9fef6af55f0aa0946848b755882aa4e30941d727dc0ad4b8",
+      "navigation": "portal_menu_and_visible_iframe",
+      "route_source": "HL-1-goal-normalized-menu-tree-01-packet.json@0d7580e73b760ab0a2ac654fc2d921be17bb35baad82396ac894f0d422293703",
+      "query_fields": {
+        "data.name": "string",
+        "pageInfo.total": "number",
+        "pageInfo.list": "array",
+        "pageInfo.pageNum": "number",
+        "pageInfo.pageSize": "number",
+        "pageInfo.size": "number",
+        "pageInfo.startRow": "number",
+        "pageInfo.endRow": "number",
+        "pageInfo.pages": "number",
+        "pageInfo.prePage": "number",
+        "pageInfo.nextPage": "number",
+        "pageInfo.isFirstPage": "boolean",
+        "pageInfo.isLastPage": "boolean",
+        "pageInfo.hasPreviousPage": "boolean",
+        "pageInfo.hasNextPage": "boolean",
+        "pageInfo.navigatePages": "number",
+        "pageInfo.navigatepageNums": "array",
+        "pageInfo.navigateFirstPage": "number",
+        "pageInfo.navigateLastPage": "number"
+      },
+      "date_fields": [],
+      "form_date_format": null,
+      "rebound_empty_response_endpoint_from_query_window": false,
+      "wire_date_format_status": "not_period_bound",
+      "pager_choices": [
+        20,
+        50,
+        100,
+        200,
+        500,
+        1000
+      ],
+      "page_size_basis": "historical_ui_page_size",
+      "historical_pager_size": 20,
+      "historical_response_page_size": 10,
+      "scope_controls": [],
+      "row_field_sets": [],
+      "same_endpoint_schema_donors": []
+    },
+    "attachment_metadata_contract": {
+      "fields": {
+        "id": "guid",
+        "title": "title",
+        "published": "operateDate"
+      },
+      "published_format": "epoch_ms",
+      "attachments": {
+        "path": "attachment",
+        "json_string": true,
+        "id": "id",
+        "name": "name"
+      },
+      "period": [
+        {
+          "fields": {
+            "year": "fyear",
+            "month": "fmonth",
+            "day": "fday"
+          }
+        }
+      ],
+      "stop_at_known": false
+    }
+  },
+  "history": [
+    {
+      "at": "2026-11-23",
+      "action": "candidate_created",
+      "original_sha256": "49ccd307c2bc2f51331897c76ec909ad4360e66726f6373a8547e59fe311fa00",
+      "screenshot_sha256": "9d6e92d3899643697c1adb337315090cc141aea1ed845168b81d6d11ba2e73d2",
+      "replay": {
+        "attachment_references": 0,
+        "business_total_and_units_verified": false,
+        "first_and_last_match_original": true,
+        "native_comparison": "retained_image_and_source_row_count_only",
+        "numeric_source_values_preserved": true,
+        "original_sha256": "49ccd307c2bc2f51331897c76ec909ad4360e66726f6373a8547e59fe311fa00",
+        "private_replay_sha256": "7ec7a3c3cb937f56b0b22d74e971970698a4cd54b78f053f773aa40aad1cdeb4",
+        "screenshot_count": 1,
+        "source_bytes": 319,
+        "source_rows": 0,
+        "source_value_counts": {
+          "negative": 0,
+          "null": 0,
+          "zero": 0
+        },
+        "status": "parsed"
+      },
+      "formal_attempt": null
+    },
+    {
+      "at": "2026-11-23",
+      "action": "offline_native_binding_replayed",
+      "receipt_sha256": "9a68758e6fc68a1a9fef6af55f0aa0946848b755882aa4e30941d727dc0ad4b8",
+      "original_sha256": "49ccd307c2bc2f51331897c76ec909ad4360e66726f6373a8547e59fe311fa00",
+      "screenshot_sha256": "9d6e92d3899643697c1adb337315090cc141aea1ed845168b81d6d11ba2e73d2",
+      "rows": 0,
+      "screenshot_count": 1,
+      "comparison": "retained_image_and_source_row_count_only",
+      "historical_native_page_size": 20,
+      "historical_response_page_size": 10,
+      "candidate_page_size": 20,
+      "page_size_basis": "historical_ui_page_size",
+      "same_endpoint_schema_donors": [],
+      "reviewed_row_field_set_count": 0,
+      "formal_attempt": null
+    },
+    {
+      "at": "2026-11-24T23:54:44+08:00",
+      "event": "enabled",
+      "force_reason": "试运行后全部上线 (Recommended)"
+    }
+  ]
+}

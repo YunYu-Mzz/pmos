@@ -33,13 +33,13 @@ from . import periods as _periods
 from .archive import Archive
 from .contracts import TaskIdentity
 from .faults import Decision, DriverLost, Fault, decide, driver_gone
-from .ledger import BUDGET_KINDS, CHARGED_KINDS, Ledger, validate_ledger_path
+from .ledger import BUDGET_KINDS, CHARGED_KINDS, CONSUMED_IDENTITY, Ledger, validate_ledger_path
 from .pacing import DAY, wait_seconds
 from .periods import last_day, today
 from .province import Province
 from .spec import DatasetSpec, render
-from .state import StateStore
-from .validate import Outcome, Response, evaluate
+from .state import LAST_PAGE_CURSOR, PAGE_CURSOR, StateStore, cursor_matches
+from .validate import Outcome, Response, decoded_outcome, evaluate
 from . import period_options
 
 PROBE_RESPONSE = {"kind": "json", "empty_when_no_data": False}
@@ -130,7 +130,45 @@ class Result:
     parsed: object | None = None
 
 
+def collection_page_scope(scope, page):
+    return f"{scope}.p{page:04d}" if scope else f"p{page:04d}"
+
+
+def store_collection_result(archive, spec, period, scope, values, result, *, page=None, count=None, **receipt):
+    """Write a verified response to the same archive slot for live collection and offline acceptance."""
+    if page is None:
+        metadata = {"http_status": result.response.status, "business_status": result.outcome.business_status}
+        extension = result.outcome.extension
+    else:
+        scope = collection_page_scope(scope, page)
+        metadata = {"page": page, "records": count}
+        extension = ".json"
+    result.record = archive.store(spec.id, period, result.response.body, extension, scope=scope,
+                                  **metadata, **({"scope_values": values} if values else {}), **receipt)
+    return result.record
+
+
+def settle_collection_task(ledger, spec, period, scope, result, *, cursor=None, empty_reason=None):
+    """Confirm one task after its original (or every nonempty page) is durable."""
+    if cursor is not None and cursor["records"]:
+        reason = f"pages={len(cursor['pages'])},records={cursor['records']}"
+        if spec.documents is not None:
+            reason += f",new_files={cursor.get('new_items', 0)}"
+        ledger.settle_task(spec.id, period, "saved", scope=scope, sha256=cursor["pages"][-1]["sha256"], reason=reason)
+    elif cursor is None and result.outcome.result == "saved":
+        ledger.settle_task(spec.id, period, "saved", scope=scope, sha256=result.record["sha256"])
+    else:
+        ledger.settle_task(spec.id, period, "empty", scope=scope, reason=empty_reason or "verified_empty_response")
+
+
 class Engine:
+    last_scope_datasets: frozenset[str] = frozenset()
+    last_default_datasets: frozenset[str] = frozenset()
+
+    @property
+    def last_tier_datasets(self):
+        return self.last_scope_datasets | self.last_default_datasets
+
     def __init__(self, province: Province, transport, check_session=None, *, instance=None,
                  clock=time.time, decode_response=None, account_alias="offline-default"):
         self.province = province
@@ -194,7 +232,8 @@ class Engine:
 
     async def request(self, kind: str, request: dict, response_spec: dict, *,
                       dataset: str | None = None, period: str | None = None, scope: str = "", identity=None,
-                      lane: str | None = None) -> Result:
+                      lane: str | None = None, sampling_recheck=None, settled_recollection=None,
+                      directory_page_recollection=None) -> Result:
         """Send one request if spacing allows; the attempt is durable before sending."""
         async with self.serial:
             if kind == "watch":
@@ -216,8 +255,11 @@ class Engine:
                 if (identity.province != self.province.id or identity.dataset != dataset
                         or identity.account_alias != self.account_alias):
                     raise Fault("business_identity_context_mismatch", "local")
-                if kind in ("collect", "sample") and self.ledger.consumed_identity(identity.key):
-                    raise Fault("consumed_identity_requires_review", "unknown")
+                # Ledger.begin checks every production exception to the tombstone in its transaction.
+                if (kind in ("collect", "sample") and sampling_recheck is None and settled_recollection is None
+                        and directory_page_recollection is None
+                        and self.ledger.consumed_identity(identity.key)):
+                    raise self._consumed_request_fault(kind, request, dataset, period, scope, identity)
                 if kind in ("collect", "sample") and identity.file_key and self.ledger.consumed_file(identity.file_key):
                     raise Fault("consumed_file_requires_review", "unknown")
             if kind == "observe":
@@ -242,8 +284,9 @@ class Engine:
                     raise Fault('previous_failure_preserved', 'local', unsent=True)
             # Only a collect or a sample consumes an identity; a Shanxi watch only observes (r43).
             if kind in ("collect", "sample") and dataset is not None and period is not None and scope != PRIME_SCOPE:
-                if self.ledger.consumed(dataset, period, scope):
-                    raise Fault("consumed_identity_requires_review", "unknown")
+                if (settled_recollection is None and directory_page_recollection is None
+                        and self.ledger.consumed(dataset, period, scope)):
+                    raise self._consumed_request_fault(kind, request, dataset, period, scope, identity)
             if self.spacing_wait(kind, lane) > 0:
                 raise Fault("spacing_not_elapsed", "local")
             if request.get("transport") == "fetch" and not self._ready(request):
@@ -260,10 +303,19 @@ class Engine:
                     # Not sent, nothing consumed: the dataset waits for review.
                     raise Fault("preflight_deferred:" + fault.code, "local") from None
                 request = {**request, "_preflighted": True}
-            attempt = self.ledger.begin(kind, dataset, period, scope, identity=identity, watch_authorized=(kind == "watch"))
+            recheck = {} if sampling_recheck is None else {"sampling_recheck": sampling_recheck}
+            if settled_recollection is not None:
+                recheck["settled_recollection"] = settled_recollection
+            if directory_page_recollection is not None:
+                recheck["directory_page_recollection"] = directory_page_recollection
+            attempt = self.ledger.begin(kind, dataset, period, scope, identity=identity, watch_authorized=(kind == "watch"),
+                                        **recheck)
             try:
                 response = await self.transport.send({"timeout": self.policy.request_timeout_seconds, **request,
-                                                      "_pmos_attempt": attempt})
+                                                      "_pmos_attempt": attempt,
+                                                      **({"_pmos_settled_recollection": settled_recollection}
+                                                         if settled_recollection is not None else {}),
+                                                      **({"_pmos_sampling_recheck": sampling_recheck} if sampling_recheck is not None else {})})
             except Fault as fault:
                 if (request.get("transport") == "ui" and fault.category == "local" and fault.code not in PAGE_ANSWERED_CODES
                         # A dropdown that lists others, only not this option (an old one): the page works
@@ -273,7 +325,7 @@ class Engine:
                 if fault.unsent:
                     # The request gate proves nothing got out: the identity
                     # stays unconsumed, like a deferred preflight.
-                    self.ledger.not_sent(attempt, fault.code)
+                    self._settle_unsent_attempt(attempt, fault, request=request, identity=identity, **recheck)
                 else:
                     # A report's stage refused the site's answer inside the transport (Liaoning r20 2026-11-02 00:29:
                     # the row said nothing and the answer was gone): the same record as a refusal in evaluate.
@@ -315,10 +367,16 @@ class Engine:
                     body_sha256=hashlib.sha256(raw).hexdigest(), body_size=len(raw),
                     body_encoding="identity" if raw else "empty_body_metadata",
                     purpose="disclosure_observation", identity_key=identity.key, http_status=response.status)
+            outcome = None
             try:
                 outcome = evaluate(response_spec, response)
                 parsed = self.decode_response(response.body) if self.decode_response and kind != "observe" else None
+                outcome = decoded_outcome(response, outcome, parsed)
             except Fault as fault:
+                if outcome is not None:
+                    quarantined = self._quarantine_decode_failure(kind, attempt, dataset, period, response, outcome, fault)
+                    if quarantined is not None:
+                        raise quarantined from fault
                 # Keep what the site answered for review, whatever the category
                 # (a non-JSON page of a large listing was otherwise lost: Shanxi
                 # node prices 2026-11-01, json_expected on random pages), and every probe's answer.
@@ -339,8 +397,12 @@ class Engine:
                     self.responses.store(dataset or "response", period or "undated", part.body,
                                          part_outcome.extension, scope=f"attempt_{attempt}.{number}")
             self._network_streak = 0
+            reason = None
+            if sampling_recheck is not None:
+                from .production_recheck import EMPTY, PURPOSE
+                reason = EMPTY if outcome.result == "empty" else PURPOSE
             self.ledger.finish(attempt, "empty" if outcome.result == "empty" else "success",
-                               http_status=response.status, business_status=outcome.business_status)
+                               http_status=response.status, business_status=outcome.business_status, reason=reason)
             self._network_streak = 0
             if request.get("transport") == "ui" and self.state.read("page_operation_failures"):
                 self.state.write("page_operation_failures", [])
@@ -351,6 +413,15 @@ class Engine:
                     **({"blocked_paths": ",".join(response.operation["blocked_paths"])}
                        if response.operation.get("blocked_paths") else {}))
             return Result(outcome, response, record=observation_raw, parsed=parsed)
+
+    def _quarantine_decode_failure(self, kind, attempt, dataset, period, response, outcome, fault):
+        return None
+
+    def _settle_unsent_attempt(self, attempt, fault, **_context):
+        self.ledger.not_sent(attempt, fault.code)
+
+    def _consumed_request_fault(self, kind, request, dataset, period, scope, identity):
+        return Fault(CONSUMED_IDENTITY, "unknown")
 
     # -- collection -------------------------------------------------------
     def collection_specs(self) -> list[DatasetSpec]:
@@ -400,12 +471,12 @@ class Engine:
         # After a handoff only the seeded datasets grow (legacy_pending_only:
         # those an approved scope extension names); the legacy queue's pending
         # tasks were seeded at handoff.
-        seeded = set(handoff["seeded"])
+        seeded = self._seed_scope(handoff)
         # Extensions of a legacy_pending_only handoff skip what the legacy owner
         # completed; a spec_periods handoff seeds every period and lets each
         # task record its legacy_consumed skip.
         extension = handoff["seeding"] == "legacy_pending_only"
-        legacy = self.ledger.legacy_periods() if seeded and extension else {}
+        legacy = self._seed_legacy_periods() if seeded and extension else {}
         for spec in self.collection_specs():
             if period_options.enabled(spec):
                 continue
@@ -419,13 +490,25 @@ class Engine:
             # covers a native query's day too) is not seeded again; one with
             # unconsumed legacy rows is, and its consumed pages are skipped.
             # ``skip_legacy_periods`` (a changed page size): any legacy record skips it.
-            due = [p for p in spec.periods_to_collect(on=day)
+            due = [p for p in self._seed_periods(spec, day)
                    if p not in done or not (strict or (done[p][0] and not done[p][1]))]
-            for key, _ in spec.scope_items():
+            for key, _ in self._seed_scope_items(spec):
                 self.ledger.seed(spec.id, due, key)
         self._roll_forward_options(seeded, day)
         self._queue_dictionaries(seeded, day)
         self._seeded_on = day
+
+    def _seed_scope(self, handoff):
+        return set(handoff["seeded"])
+
+    def _seed_scope_items(self, spec):
+        return spec.scope_items()
+
+    def _seed_legacy_periods(self):
+        return self.ledger.legacy_periods()
+
+    def _seed_periods(self, spec, day):
+        return spec.periods_to_collect(on=day)
 
     def _roll_forward_options(self, seeded: set, day) -> None:
         """Days after a per-option report's newest known one get its known options (Anhui, 2026-10-31).
@@ -536,35 +619,107 @@ class Engine:
         self.state.event("report_probed", dataset=spec.id, mapped=(found.get("mapping") or {}).get("mapped"))
         return {"dataset": spec.id, "name": spec.name, **found}
 
-    def _cursor_task(self, enabled: list[DatasetSpec]):
-        """A paginated task in progress keeps priority until its last page."""
-        cursor = self.state.read("page_cursor")
-        if not cursor or cursor["dataset"] not in {s.id for s in enabled}:
-            return None
+    def _page_cursor_name(self, dataset, scope):
+        last = self.last_scope_datasets if scope else self.last_default_datasets
+        return LAST_PAGE_CURSOR if dataset in last else PAGE_CURSOR
+
+    def _cursor_task(self, spec, cursor):
+        """A paginated task in progress keeps priority within its tier."""
         row = self.ledger.task(cursor["dataset"], cursor["period"], cursor["scope"])
         if row is None or row["status"] != "pending":
-            self.state.remove("page_cursor")
+            self.state.remove(self._page_cursor_name(spec.id, cursor["scope"]))
             return None
         return row
 
-    def _next_sendable(self, enabled: list[DatasetSpec]):
-        """(task, missing templates): the first pending task that can be sent now.
+    def _next_pending_task(self, spec, oldest, *, scoped=None):
+        return self.ledger.next_task([spec.id], newest=spec.newest_due(), oldest=oldest, scoped=scoped)
+
+    def _recent_first_oldest(self, spec):
+        """Return the inclusive recent-period floor registered for this province."""
+        gate = getattr(self, "gate_registration", None)
+        if gate is None:
+            try:
+                from .province_registry import registration as get_registration
+                gate = get_registration(self.province.id)
+            except ValueError:
+                return None
+        datasets = gate.production_recent_first_datasets
+        days = gate.production_recent_first_days
+        if spec.id not in datasets or days <= 0:
+            return None
+        newest = spec.newest_due()
+        anchor = _periods.parse(spec.period["kind"], newest) if newest is not None else today()
+        return _periods.value_of(spec.period["kind"], anchor - timedelta(days=days - 1))
+
+    def _place_page_cursor(self, cursor):
+        # Adopt an in-progress fallback cursor from an older release. Write its
+        # new slot first so an interruption cannot discard the progress.
+        if not cursor or self._page_cursor_name(cursor["dataset"], cursor["scope"]) != LAST_PAGE_CURSOR:
+            return cursor
+        saved = self.state.read(LAST_PAGE_CURSOR)
+        if saved is None:
+            self.state.write(LAST_PAGE_CURSOR, cursor)
+        elif saved != cursor:
+            raise Fault("page_cursor_tier_conflict", "unknown")
+        self.state.remove(PAGE_CURSOR)
+        return None
+
+    def _read_page_cursor(self, name):
+        if name == LAST_PAGE_CURSOR:
+            self._place_page_cursor(self.state.read(PAGE_CURSOR))
+        return self.state.read(name)
+
+    def _next_sendable(self, enabled: list[DatasetSpec], *, include_last=True):
+        """(task, missing templates): try the ordinary tier before the fallback."""
+        task, missing = self._next_in_tier(enabled, last=False)
+        if task is not None or not include_last or not self.last_tier_datasets:
+            return task, missing
+        task, last_missing = self._next_last_task(enabled)
+        return task, missing | last_missing
+
+    def _next_last_task(self, enabled):
+        datasets = self.last_tier_datasets
+        return self._next_in_tier([s for s in enabled if s.id in datasets], last=True)
+
+    def _next_in_tier(self, enabled, *, last):
+        """Keep cursor and handoff order, then walk the older backfill rows.
 
         Every report's newer days first; then the earlier days a backfill added
         (``backfill_before``, cmd_backfill), the report with the fewest options first,
         so that 47,000 early items of one report never keep another report's new day waiting.
         """
-        cursor = self._cursor_task(enabled)
-        if cursor is not None:
-            return cursor, set()
+        cursor = self.state.read(LAST_PAGE_CURSOR if last else PAGE_CURSOR)
+        if not last and self.last_tier_datasets:
+            cursor = self._place_page_cursor(cursor)
+        if cursor:
+            spec = next((s for s in enabled if s.id == cursor["dataset"]), None)
+            if spec is not None:
+                newest = spec.newest_due()
+                if (not self.last_tier_datasets or not newest or cursor["period"] <= newest):
+                    if task := self._cursor_task(spec, cursor):
+                        return task, set()
         missing = set()
         backfill = self.state.read("backfill_before", {}) or {}
-        turns = [(spec, backfill.get(spec.id), False) for spec in enabled]
-        turns += [(spec, None, True) for spec in sorted((s for s in enabled if s.id in backfill), key=lambda s: len(s.scopes))]
+        recent_turns = []
+        has_recent_turn = False
+        for spec in enabled:
+            oldest = backfill.get(spec.id)
+            if (recent := self._recent_first_oldest(spec)) is not None:
+                has_recent_turn = True
+                if oldest is None or recent > oldest:
+                    oldest = recent
+            recent_turns.append((spec, oldest, False))
+        if not has_recent_turn:
+            recent_turns = []
+        original_turns = [(spec, backfill.get(spec.id), False) for spec in enabled]
+        original_turns += [(spec, None, True) for spec in sorted((s for s in enabled if s.id in backfill), key=lambda s: len(s.scopes))]
+        turns = recent_turns + original_turns
         for spec, oldest, early in turns:
+            scoped = (last if spec.id in self.last_scope_datasets else
+                      not last if spec.id in self.last_default_datasets else None)
             task = (self.ledger.next_date_scoped_task(spec.id, newest=spec.newest_due(), oldest=oldest)
                     if period_options.enabled(spec) else
-                    self.ledger.next_task([spec.id], newest=spec.newest_due(), oldest=oldest))
+                    self._next_pending_task(spec, oldest, scoped=scoped))
             if self.policy.extra.get('preserve_failed_requests'):
                 # Shanxi r43: an item with a failed, unknown or unsettled attempt stays as it is, never asked again.
                 task = self.ledger.db.execute(
@@ -600,7 +755,9 @@ class Engine:
         reports only after ~150 date-only days; nothing else changes (lag,
         priming, bootstrap and every check run as in normal collection).
         """
-        first = [entry["dataset"] for entry in self.state.read("priority_datasets", []) or []]
+        available = {spec.id for spec in specs}
+        first = [entry["dataset"] for entry in self.state.read("priority_datasets", []) or []
+                 if entry.get("dataset") in available]
         if not first:
             return specs
         rank = {name: index for index, name in enumerate(first)}
@@ -625,23 +782,32 @@ class Engine:
         return sorted(spec.id for spec in enabled
                       if (newest := spec.newest_due()) and self.ledger.pending_after(spec.id, newest))
 
+    def _waiting_task_review(self, enabled):
+        return []
+
     def _grows_daily(self, enabled: list[DatasetSpec]) -> bool:
         handoff = self.ledger.handoff()
         if handoff is None:
             return False
-        seeded = set(handoff["seeded"])
+        seeded = self._seed_scope(handoff)
         return any(spec.id in seeded or spec.source.get("roll_forward_options") for spec in enabled)
 
     def dataset_holds(self) -> dict:
         holds = self.state.read("dataset_holds", {}) or {}
         now = self.clock()
-        expired = [name for name, hold in holds.items() if hold.get("until") is not None and hold["until"] <= now]
-        if expired:
-            # A preparation failure (nothing was sent) cools down and is tried again.
-            holds = {name: hold for name, hold in holds.items() if name not in expired}
-            self.state.write("dataset_holds", holds)
-            for name in expired:
-                self.state.event("dataset_hold_expired", dataset=name)
+
+        def expired(hold):
+            return hold.get("until") is not None and hold["until"] <= now
+
+        if not any(expired(hold) for hold in holds.values()):
+            return holds
+        # A preparation failure (nothing was sent) cools down and is tried again.
+        with self.state.edit_dataset_holds() as holds:
+            released = [name for name, hold in holds.items() if expired(hold)]
+            for name in released:
+                del holds[name]
+        for name in released:
+            self.state.event("dataset_hold_expired", dataset=name)
         return holds
 
     def _hold_unsent(self, dataset: str, code: str, detail: dict | None = None) -> None:
@@ -653,25 +819,26 @@ class Engine:
         in a row stays held for review. A sent but unknown request is never
         retried (that is not this path).
         """
-        streaks = self.state.read("unsent_streaks", {}) or {}
-        streak = streaks.get(dataset, 0) + 1
-        self.state.write("unsent_streaks", {**streaks, dataset: streak})
-        holds = self.state.read("dataset_holds", {}) or {}
-        if dataset in holds:
-            return
-        until = None if streak >= UNSENT_HOLDS_TO_STOP else self.clock() + UNSENT_COOLDOWN_SECONDS
-        holds[dataset] = {"reason": "unsent:" + code, "status": "paused", "at": time.strftime("%Y-%m-%dT%H:%M:%S"),
-                          **({"until": until} if until else {}), "streak": streak, **(detail or {})}
-        self.state.write("dataset_holds", holds)
+        with self.state.edit_dataset_holds() as holds:
+            # Share the hold lock with release-hold, which can reset these counters.
+            streaks = self.state.read("unsent_streaks", {}) or {}
+            streak = streaks.get(dataset, 0) + 1
+            self.state.write("unsent_streaks", {**streaks, dataset: streak})
+            until = None if streak >= UNSENT_HOLDS_TO_STOP else self.clock() + UNSENT_COOLDOWN_SECONDS
+            if dataset in holds:
+                return
+            holds[dataset] = {"reason": "unsent:" + code, "status": "paused", "at": time.strftime("%Y-%m-%dT%H:%M:%S"),
+                              **({"until": until} if until else {}), "streak": streak, **(detail or {})}
         self.state.event("dataset_held", dataset=dataset, reason="unsent:" + code, status="paused",
                          cooldown=until is not None, streak=streak, **(detail or {}))
 
-    def hold_dataset(self, dataset: str, reason: str, status: str) -> None:
-        holds = self.dataset_holds()
-        if dataset not in holds:
-            holds[dataset] = {"reason": reason, "status": status, "at": time.strftime("%Y-%m-%dT%H:%M:%S")}
-            self.state.write("dataset_holds", holds)
-            self.state.event("dataset_held", dataset=dataset, reason=reason, status=status)
+    def hold_dataset(self, dataset: str, reason: str, status: str, **evidence) -> None:
+        self.dataset_holds()
+        with self.state.edit_dataset_holds() as holds:
+            if dataset in holds:
+                return
+            holds[dataset] = {"reason": reason, "status": status, "at": time.strftime("%Y-%m-%dT%H:%M:%S"), **evidence}
+        self.state.event("dataset_held", dataset=dataset, reason=reason, status=status, **evidence)
 
     async def collect(self, spec: DatasetSpec, period: str, scope: str = "") -> Result:
         if spec.documents is not None and scope:
@@ -699,21 +866,19 @@ class Engine:
             # data fault, nothing consumed; the dataset cools down (_hold_unsent).
             raise
         if result.outcome.result == "saved":
-            result.record = self.archive.store(spec.id, period, result.response.body, result.outcome.extension,
-                                               scope=scope, http_status=result.response.status,
-                                               business_status=result.outcome.business_status,
-                                               **({"scope_values": values} if values else {}))
+            self._store_collected(spec, period, scope, values, result)
             # Archived first; a record that does not echo this task's option is held for review.
             echo_mismatch(spec, values, result.response.body)
             whole_day_mismatch(spec, values, result.response.body)
-            self.ledger.settle_task(spec.id, period, "saved", scope=scope, sha256=result.record["sha256"])
+            self._settle_collected(spec, period, scope, result)
             self.state.write("empty_streaks", {**self.state.read("empty_streaks", {}), spec.id: 0})
-            streaks = self.state.read("unsent_streaks", {}) or {}
-            if streaks.get(spec.id):
-                self.state.write("unsent_streaks", {k: v for k, v in streaks.items() if k != spec.id})
+            with self.state.edit_dataset_holds():
+                streaks = self.state.read("unsent_streaks", {}) or {}
+                if streaks.get(spec.id):
+                    self.state.write("unsent_streaks", {k: v for k, v in streaks.items() if k != spec.id})
         else:
-            self.ledger.settle_task(spec.id, period, "empty", scope=scope, reason="verified_empty_response")
-            if spec.scopes:
+            self._settle_collected(spec, period, scope, result)
+            if spec.scopes and (scope or not spec.keep_unscoped_legacy):
                 # A unit or node may legitimately have no rows; never pause the
                 # whole dataset because one scope was empty twice.
                 return result
@@ -727,6 +892,12 @@ class Engine:
                     and streaks[spec.id] >= spec.source.get("max_consecutive_empty", self.policy.max_consecutive_empty)):
                 self.hold_dataset(spec.id, "consecutive_empty_periods", "paused")
         return result
+
+    def _settle_collected(self, spec, period, scope, result, *, cursor=None, empty_reason=None):
+        settle_collection_task(self.ledger, spec, period, scope, result, cursor=cursor, empty_reason=empty_reason)
+
+    def _store_collected(self, spec, period, scope, values, result, **page):
+        return store_collection_result(self.archive, spec, period, scope, values, result, **page)
 
     def _skip_consumed_batch(self, enabled: list[DatasetSpec], task) -> int:
         """Settle the next tasks the legacy owner consumed, in a row, without the spacing or a sleep.
@@ -791,8 +962,9 @@ class Engine:
     async def _collect_page(self, spec: DatasetSpec, period: str, scope: str) -> Result:
         """One page of a paginated task; the task settles after its last page."""
         from . import paging
-        cursor = self.state.read("page_cursor")
-        if not cursor or (cursor["dataset"], cursor["period"], cursor["scope"]) != (spec.id, period, scope):
+        cursor_name = self._page_cursor_name(spec.id, scope)
+        cursor = self._read_page_cursor(cursor_name)
+        if not cursor_matches(cursor, spec.id, period, scope):
             cursor = {"dataset": spec.id, "period": period, "scope": scope, "page_size": self._period_page_size(spec, period),
                       "page": paging.first_page(spec.request["pagination"]), "pages": [], "records": 0, "new_items": 0}
             spec = self._sized(spec, cursor["page_size"])
@@ -807,30 +979,23 @@ class Engine:
         request = paging.apply(spec.build(period, values), pagination, cursor["page"])
         if not self._ready(request):
             raise Fault("request_template_missing", "local")
-        attempt_scope = f"{scope}.p{cursor['page']:04d}" if scope else f"p{cursor['page']:04d}"
-        result = await self.request("collect", request, spec.response, dataset=spec.id, period=period, scope=attempt_scope,
-                                    identity=self.task_identity(spec, period, scope, page=cursor["page"]),
-                                    lane=spec.source.get("lane"))
+        attempt_scope = collection_page_scope(scope, cursor["page"])
+        result = await self._request_collection_page(spec, period, scope, attempt_scope, cursor, request)
         try:
-            count, done = paging.page_result(result.response.body, pagination, cursor["page"])
+            count, done = self._page_result(result, pagination, cursor)
         except paging.PagingError as exc:
-            self.state.remove("page_cursor")
+            self.state.remove(cursor_name)
             raise Fault(str(exc), "site_data", http_status=result.response.status) from None
         if count:
-            page_scope = f"{scope}.p{cursor['page']:04d}" if scope else f"p{cursor['page']:04d}"
-            record = self.archive.store(spec.id, period, result.response.body, ".json", scope=page_scope,
-                                        page=cursor["page"], records=count,
-                                        **({"scope_values": values} if values else {}))
+            record = self._store_collected(spec, period, scope, values, result, page=cursor["page"], count=count)
             cursor["pages"].append({"page": cursor["page"], "sha256": record["sha256"], "records": count})
             cursor["records"] += count
-            result.record = record
             if spec.documents is not None and self._list_documents(spec, result.response.body, pagination, cursor):
                 done = True
         if not done:
             cursor["page"] += 1
-            self.state.write("page_cursor", cursor)
+            self.state.write(cursor_name, cursor)
             return result
-        self.state.remove("page_cursor")
         if spec.documents is not None or spec.period.get("daily"):
             self.ledger.supersede(spec.id, scope, period, "superseded_by_newer_listing")
         if spec.documents is not None:
@@ -838,15 +1003,22 @@ class Engine:
             if spec.id not in complete:
                 # the first listing to reach the real end (early stops need one)
                 self.state.write("listing_complete", {**complete, spec.id: period})
-        if cursor["records"]:
-            reason = f"pages={len(cursor['pages'])},records={cursor['records']}"
-            if spec.documents is not None:
-                reason += f",new_files={cursor.get('new_items', 0)}"
-            self.ledger.settle_task(spec.id, period, "saved", scope=scope, sha256=cursor["pages"][-1]["sha256"],
-                                    reason=reason)
-        else:
-            self.ledger.settle_task(spec.id, period, "empty", scope=scope, reason="verified_empty_listing")
+        self._settle_collected(spec, period, scope, result, cursor=cursor,
+                               empty_reason=self._empty_listing_reason(cursor) if not cursor["records"] else None)
+        self.state.remove(cursor_name)
         return result
+
+    def _page_result(self, result, pagination, cursor):
+        from . import paging
+        return paging.page_result(result.response.body, pagination, cursor["page"])
+
+    def _empty_listing_reason(self, cursor):
+        return "verified_empty_listing"
+
+    async def _request_collection_page(self, spec, period, scope, attempt_scope, cursor, request):
+        return await self.request("collect", request, spec.response, dataset=spec.id, period=period, scope=attempt_scope,
+                                  identity=self.task_identity(spec, period, scope, page=cursor["page"]),
+                                  lane=spec.source.get("lane"))
 
     def _period_page_size(self, spec: DatasetSpec, period: str) -> int | None:
         """The spec's page size, unless the period was begun (by legacy or here) at another one.
@@ -881,7 +1053,7 @@ class Engine:
         try:
             items = documents.extract(paging.get_path(json.loads(body), pagination["records"]), spec.documents)
         except documents.DocumentError as exc:
-            self.state.remove("page_cursor")
+            self.state.remove(self._page_cursor_name(spec.id, cursor["scope"]))
             raise Fault(str(exc), "site_data") from None
         fields = spec.documents.get("fields", {})
         records = [r for r in paging.get_path(json.loads(body), pagination["records"]) or [] if isinstance(r, dict)]
@@ -1043,6 +1215,8 @@ class Engine:
         try:
             return await self.keep_session(lane=lane) or False
         except Fault as fault:
+            if self._deferred_request(fault) is not None:
+                return None
             if fault.code == "spacing_not_elapsed":
                 return False
             self.block(fault, decide(fault, "collect"))
@@ -1095,6 +1269,9 @@ class Engine:
         """
         ready = getattr(self.transport, "ready", None)
         return True if ready is None else bool(ready(request))
+
+    def _deferred_request(self, fault: Fault) -> float | None:
+        return None
 
     def _note_session_keeping(self, waiting: str | None) -> None:
         current = (self.state.read("status", {}) or {}).get("session_keeping_waiting")
@@ -1208,7 +1385,15 @@ class Engine:
             self.seed()
             holds = self.dataset_holds()
             enabled = self._prioritized([s for s in self.collection_specs() if s.id not in holds])
-            task, missing = self._next_sendable(enabled)
+            task, missing = self._next_sendable(enabled, include_last=False)
+            if task is None:
+                # Directory scans and files use their own ordinary queue.
+                extra = await self._idle_collection(enabled)
+                if extra is not None:
+                    return extra
+                if self.last_tier_datasets:
+                    task, last_missing = self._next_last_task(enabled)
+                    missing |= last_missing
             if task is None:
                 await self.keep_session()
                 try:
@@ -1235,6 +1420,8 @@ class Engine:
                 elif waiting := self._waiting_publication(enabled):
                     # Days not yet published wait in the ledger: not complete either.
                     self._status("waiting_publication", datasets=waiting)
+                elif review := self._waiting_task_review(enabled):
+                    self._status("waiting_task_review", datasets=review)
                 elif reviews:
                     self._status("waiting_scope_review", scope_reviews=reviews)
                 elif self._grows_daily(enabled):
@@ -1304,6 +1491,8 @@ class Engine:
             self._status("collecting", last_dataset=spec.id, last_period=task["period"], last_scope=task["scope"])
             return 0.2
         except Fault as fault:
+            if (delay := self._deferred_request(fault)) is not None:
+                return delay
             if fault.code == "spacing_not_elapsed":
                 return 1
             current = task if "task" in locals() else None
@@ -1350,6 +1539,9 @@ class Engine:
             # A bug of ours after any request was settled in the ledger.
             self.block(Fault("internal_error", "local"), Decision("province", False))
             raise
+
+    async def _idle_collection(self, enabled):
+        return None
 
     def _hold_discovery(self, dataset: str, code: str, detail: dict | None = None) -> None:
         holds = self.state.read("discovery_holds", {}) or {}
@@ -1683,10 +1875,11 @@ class Engine:
         row = self.ledger.task(task["dataset"], task["period"], task["scope"])
         if row is None or row["status"] != "pending":
             return False
-        cursor = self.state.read("page_cursor")
+        cursor_name = self._page_cursor_name(task["dataset"], task["scope"])
+        cursor = self.state.read(cursor_name)
         partial = None
-        if cursor and (cursor["dataset"], cursor["period"], cursor["scope"]) == (task["dataset"], task["period"], task["scope"]):
-            self.state.remove("page_cursor")
+        if cursor_matches(cursor, task["dataset"], task["period"], task["scope"]):
+            self.state.remove(cursor_name)
             if cursor.get("pages") and fault.category != "permission":
                 # The pages before the failed one are archived: record what is missing
                 # instead of discarding the period. Never re-asked automatically (user
@@ -1739,9 +1932,10 @@ class Engine:
         if len({item["dataset"] for item in run}) < QUERY_LAPSE_DATASETS:
             self.state.write("query_denials", {**runs, service: run})
             return False
-        cursor = self.state.read("page_cursor")
-        if cursor and (cursor["dataset"], cursor["period"], cursor["scope"]) == (task["dataset"], task["period"], task["scope"]):
-            self.state.remove("page_cursor")
+        cursor_name = self._page_cursor_name(task["dataset"], task["scope"])
+        cursor = self.state.read(cursor_name)
+        if cursor_matches(cursor, task["dataset"], task["period"], task["scope"]):
+            self.state.remove(cursor_name)
         self.ledger.settle_task(task["dataset"], task["period"], "failed", scope=task["scope"], reason="denied:40302")
         reopened = self._release_lapsed(run)
         reason = f"query_lapse_suspected:{service}"
@@ -1805,9 +1999,11 @@ class Engine:
             return self._lapse_needs_a_person("query_lapse_verify_failed", spec, cause=fault.code)
         self._query_answered(spec)
         reason = f"query_lapse_suspected:{lapse['service']}"
-        holds = self.dataset_holds()
-        released = [name for name, hold in holds.items() if hold["reason"] == reason]
-        self.state.write("dataset_holds", {k: v for k, v in holds.items() if k not in released})
+        self.dataset_holds()
+        with self.state.edit_dataset_holds() as holds:
+            released = [name for name, hold in holds.items() if hold["reason"] == reason]
+            for name in released:
+                del holds[name]
         self.state.remove("query_lapse")
         self.state.event("query_lapse_recovered", dataset=spec.id, period=task["period"], released=len(released))
         self._status("query_lapse_recovered", last_dataset=spec.id)
@@ -1862,9 +2058,10 @@ class Engine:
         attempt = self.ledger.latest_denial(task["dataset"], task["period"])
         if attempt is None:
             return False
-        cursor = self.state.read("page_cursor")
-        if cursor and (cursor["dataset"], cursor["period"], cursor["scope"]) == (task["dataset"], task["period"], task["scope"]):
-            self.state.remove("page_cursor")
+        cursor_name = self._page_cursor_name(task["dataset"], task["scope"])
+        cursor = self.state.read(cursor_name)
+        if cursor_matches(cursor, task["dataset"], task["period"], task["scope"]):
+            self.state.remove(cursor_name)
         self.ledger.settle_task(task["dataset"], task["period"], "failed", scope=task["scope"], reason="denied:40302")
         self.ledger.release_denied([attempt], UNPUBLISHED_RULE, defer=True)
         self.state.event("unpublished_deferred", dataset=task["dataset"], period=task["period"], scope=task["scope"],
@@ -2489,7 +2686,7 @@ class Engine:
             fields = {"block": None, "hold_keepalive": None, **fields}
         self.state.status(phase=phase, province=self.province.id, **fields)
 
-    async def run(self, stopped: asyncio.Event, sleep=asyncio.sleep, stop_when=None, between=None) -> None:
+    async def run(self, stopped: asyncio.Event, sleep=asyncio.sleep, stop_when=None, between=None, *, release=True) -> None:
         """``between``: callables (sync or async) run after a tick that leaves time to wait.
 
         Memory upkeep goes there: no request of this worker is open then. A
@@ -2514,7 +2711,8 @@ class Engine:
                 except asyncio.TimeoutError:
                     pass
         finally:
-            self.release()
+            if release:
+                self.release()
 
 
 def paging_first(spec: DatasetSpec) -> int:
@@ -2616,12 +2814,13 @@ def settle_query_lapse(state: StateStore, reason: str, **event) -> list[str]:
         return []
     mine = sorted({item["dataset"] for item in lapse.get("run", [])} | {lapse["dataset"]})
     held = f"query_lapse_suspected:{lapse['service']}"
-    holds = state.read("dataset_holds", {}) or {}
-    released = [name for name, hold in holds.items() if hold["reason"] == held and name not in mine]
-    holds = {k: v for k, v in holds.items() if v["reason"] != held}
-    for name in mine:
-        holds.setdefault(name, {"reason": reason, "status": "paused", "at": time.strftime("%Y-%m-%dT%H:%M:%S")})
-    state.write("dataset_holds", holds)
+    with state.edit_dataset_holds() as holds:
+        cleared = [name for name, hold in holds.items() if hold["reason"] == held]
+        released = [name for name in cleared if name not in mine]
+        for name in cleared:
+            del holds[name]
+        for name in mine:
+            holds.setdefault(name, {"reason": reason, "status": "paused", "at": time.strftime("%Y-%m-%dT%H:%M:%S")})
     state.remove("query_lapse")
     state.event("query_lapse_not_recovered", reason=reason, held=mine, released=len(released), **event)
     return mine

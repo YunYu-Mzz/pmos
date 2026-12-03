@@ -3,6 +3,7 @@ import json
 import os
 import unittest
 from argparse import Namespace
+from datetime import date, timedelta
 from pathlib import Path
 from unittest.mock import patch
 
@@ -10,14 +11,18 @@ from pmos import cli
 from pmos.contracts import TaskIdentity
 from pmos.engine import Engine, task_identity
 from pmos.ledger import Ledger
-from pmos.periods import today
 from pmos.province import Province
 from pmos.queue_compat import LegacyTask, QueueContext, import_shadow
 
-from helpers import Clock, FakeTransport, TempDir, dataset, make_province
+from helpers import Clock, FakeTransport, TempDir, dataset, frozen_calendar, make_province
 
 REPO = Path(__file__).resolve().parents[1]
-DAYS = [today().fromordinal(today().toordinal() - n).isoformat() for n in range(4)]   # newest first
+FIXTURE_DAY = date(2026, 11, 25)
+DAYS = [(FIXTURE_DAY - timedelta(days=n)).isoformat() for n in range(4)]  # newest first
+
+
+def setUpModule():
+    unittest.enterModuleContext(frozen_calendar(FIXTURE_DAY))
 
 
 def export_identity(name, day):

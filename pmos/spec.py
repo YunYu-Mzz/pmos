@@ -19,6 +19,7 @@ import string
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from . import periods
 from .paging import set_path
@@ -39,6 +40,36 @@ ID = re.compile(r"[A-Za-z][A-Za-z0-9_]{1,63}")
 
 class SpecError(ValueError):
     pass
+
+
+def reviewed_component_timeout(request: dict) -> float | None:
+    """Validate an explicit main-query limit for the sampling/production gates."""
+    if "timeout" not in request:
+        return None
+    value = request["timeout"]
+    if type(value) not in (int, float) or not 10 <= value <= 180:
+        raise SpecError("reviewed_component_timeout_invalid")
+    return value
+
+
+def check_early_recheck(where, period):
+    if "timezone" in period:
+        zone = period["timezone"]
+        try:
+            if not isinstance(zone, str):
+                raise ValueError
+            ZoneInfo(zone)
+        except (ValueError, ZoneInfoNotFoundError):
+            raise SpecError(f"{where}: period.timezone must name an IANA time zone") from None
+    if "early_recheck" not in period:
+        return
+    rule = period["early_recheck"]
+    if (period["kind"] != "day" or not isinstance(rule, dict)
+            or not rule.keys() <= {"enabled", "grace_seconds", "priority"}
+            or type(rule.get("enabled", True)) is not bool
+            or type(rule.get("grace_seconds", 7200)) is not int or rule.get("grace_seconds", 7200) < 0
+            or rule.get("priority", "before") not in ("before", "after")):
+        raise SpecError(f"{where}: period.early_recheck needs a day, enabled, nonnegative grace_seconds and before/after priority")
 
 
 def _placeholders(value: Any) -> set[str]:
@@ -90,12 +121,16 @@ class DatasetSpec:
     source: dict = field(default_factory=dict)
     history: list = field(default_factory=list)
     path: Path | None = None
+    keep_unscoped_legacy: bool = False
+    scoped_request: dict = field(default_factory=dict)
+    directory_scans: list = field(default_factory=list)
+    directory_file: dict | None = None
 
     @classmethod
     def load(cls, path: Path) -> "DatasetSpec":
         value = json.loads(path.read_text(encoding="utf-8"))
         known = {"id", "name", "status", "period", "request", "response", "keepalive", "scopes", "documents",
-                 "source", "history"}
+                 "source", "history", "keep_unscoped_legacy", "scoped_request", "directory_scans", "directory_file"}
         unknown = set(value) - known
         if unknown:
             raise SpecError(f"{path.name}: unknown fields {sorted(unknown)}")
@@ -112,6 +147,14 @@ class DatasetSpec:
             value["keepalive"] = True
         if self.scopes:
             value["scopes"] = self.scopes
+        if self.keep_unscoped_legacy:
+            value["keep_unscoped_legacy"] = True
+        if self.scoped_request:
+            value["scoped_request"] = self.scoped_request
+        if self.directory_scans:
+            value["directory_scans"] = self.directory_scans
+        if self.directory_file is not None:
+            value["directory_file"] = self.directory_file
         if self.documents:
             value["documents"] = self.documents
         if self.source:
@@ -142,6 +185,7 @@ class DatasetSpec:
         kind = self.period.get("kind")
         if kind not in periods.KINDS:
             raise SpecError(f"{where}: period.kind must be one of {periods.KINDS}")
+        check_early_recheck(where, self.period)
         if "daily" in self.period and (kind != "snapshot" or type(self.period["daily"]) is not bool):
             raise SpecError(f"{where}: period.daily is true or false, of a snapshot")
         if kind != "snapshot":
@@ -165,9 +209,25 @@ class DatasetSpec:
                        for item in self.scopes)
                 or len({json.dumps(item, sort_keys=True, ensure_ascii=False) for item in self.scopes}) != len(self.scopes)):
             raise SpecError(f"{where}: scopes must be a list of distinct non-empty {{label: value}} objects")
-        unknown = _placeholders(self.request) - PLACEHOLDERS - ({"scope"} if self.scopes else set())
+        if (type(self.keep_unscoped_legacy) is not bool
+                or self.keep_unscoped_legacy and (not self.scopes or self.source.get("identity_contract"))):
+            raise SpecError(f"{where}: keep_unscoped_legacy needs explicit scopes with standard scope identities")
+        if (not isinstance(self.scoped_request, dict) or self.scoped_request and (
+                not self.keep_unscoped_legacy or self.request["transport"] != "component"
+                or not self.scoped_request.keys() <= {"prepare", "match_request_body"})):
+            raise SpecError(f"{where}: scoped_request overrides component prepare and match_request_body for explicit scopes")
+        unknown = _placeholders(self.request) - PLACEHOLDERS - (
+            {"scope"} if self.scopes and not self.keep_unscoped_legacy else set())
         if unknown:
             raise SpecError(f"{where}: unknown placeholders {sorted(unknown)}")
+        if self.scoped_request:
+            check_request(where + ".scoped_request", {**self.request, **self.scoped_request})
+            unknown = _placeholders(self.scoped_request) - PLACEHOLDERS - {"scope"}
+            if unknown:
+                raise SpecError(f"{where}: unknown scoped placeholders {sorted(unknown)}")
+        if "scoped_decoder_contract" in self.source and (not self.keep_unscoped_legacy
+                or not isinstance(self.source["scoped_decoder_contract"], dict) or not self.source["scoped_decoder_contract"]):
+            raise SpecError(f"{where}: source.scoped_decoder_contract requires explicit legacy scope compatibility")
         if self.response.get("kind") not in RESPONSE_KINDS:
             raise SpecError(f"{where}: response.kind must be one of {RESPONSE_KINDS}")
         echo = self.response.get("echo")
@@ -204,6 +264,18 @@ class DatasetSpec:
                 raise SpecError(f"{where}: documents.download_response.kind must be one of {RESPONSE_KINDS}")
         if self.keepalive and (self.status != "enabled" or kind == "snapshot" or self.scopes):
             raise SpecError(f"{where}: only an enabled, dated, unscoped dataset may serve as keepalive")
+        if self.directory_scans != []:
+            from .directory_scan import check as check_directory_scans
+            try:
+                check_directory_scans(self)
+            except (TypeError, ValueError, KeyError) as exc:
+                raise SpecError(f"{where}: {exc}") from None
+        if self.directory_file is not None:
+            from .directory_file import check as check_directory_file
+            try:
+                check_directory_file(self)
+            except (TypeError, ValueError, KeyError) as exc:
+                raise SpecError(f"{where}: {exc}") from None
 
     # -- requests ---------------------------------------------------------
     def periods_to_collect(self, *, on=None) -> list[str]:
@@ -228,15 +300,18 @@ class DatasetSpec:
 
     # -- scopes: extra dimensions of one period (unit, node, section ...) ----
     def scope_items(self) -> list[tuple[str, dict]]:
-        """(key, values) per task dimension; an unscoped dataset has one ("", {})."""
+        """Scopes for new tasks; a dataset without explicit scopes has one ("", {})."""
         return [(scope_key(item), item) for item in self.scopes] or [("", {})]
 
     def scope_index(self) -> dict[str, dict]:
         """key -> values, rebuilt when the scope list is replaced or changes length (thousands of nodes)."""
-        marker = (id(self.scopes), len(self.scopes or []))
+        marker = (id(self.scopes), len(self.scopes or []), self.keep_unscoped_legacy)
         cached = self.__dict__.get("_scope_index")
         if cached is None or cached[0] != marker:
-            cached = (marker, dict(self.scope_items()))
+            scopes = dict(self.scope_items())
+            if self.keep_unscoped_legacy:
+                scopes[""] = {}
+            cached = (marker, scopes)
             self.__dict__["_scope_index"] = cached
         return cached[1]
 
@@ -246,6 +321,12 @@ class DatasetSpec:
             raise SpecError(f"{self.id}: unknown scope {key}")
         return found
 
+    def request_for_scope(self, scope: dict | None) -> dict:
+        """Return the unrendered template for a task, using the old one for an empty scope."""
+        if scope and self.scoped_request:
+            return {**self.request, **self.scoped_request}
+        return self.request
+
     def build(self, period: str, scope: dict | None = None) -> dict:
         """The concrete request for one period and scope (still without auth headers).
 
@@ -254,15 +335,16 @@ class DatasetSpec:
         """
         kind = self.period["kind"]
         values = {**periods.variables("day" if kind == "snapshot" else kind, period), "scope": scope or {}}
-        request = {key: value for key, value in self.request.items()
+        template = self.request_for_scope(scope)
+        request = {key: value for key, value in template.items()
                    if key not in RENDERED + ("pagination", "bootstrap")}
         for key in RENDERED:
-            if key in self.request:
-                request[key] = render(self.request[key], values)
-        if "bootstrap" in self.request:
+            if key in template:
+                request[key] = render(template[key], values)
+        if "bootstrap" in template:
             # Used while the fetch template is unobserved: the page makes the
             # same request itself, which also provides the template.
-            bootstrap = self.request["bootstrap"]
+            bootstrap = template["bootstrap"]
             request["bootstrap"] = {**{k: v for k, v in bootstrap.items() if k not in RENDERED},
                                     **{k: render(bootstrap[k], values) for k in RENDERED if k in bootstrap}}
             request["bootstrap"].setdefault("method", request.get("method", "POST"))
@@ -272,7 +354,7 @@ class DatasetSpec:
                 {"kind": "select", "label": label, "value": value} for label, value in scope.items() if label not in labels]
         request.setdefault("method", "POST")
         if request["transport"] == "fetch":
-            request.setdefault("template", self.request["path"])
+            request.setdefault("template", template["path"])
         return request
 
     def build_download(self, item: dict) -> dict:
@@ -304,7 +386,7 @@ class DatasetSpec:
 
     def scripts(self) -> set[str]:
         """Page scripts (provinces/<id>/scripts/<name>.js) this spec relies on."""
-        requests = [self.request] + ([self.documents["download"]] if self.documents else [])
+        requests = [self.request, self.scoped_request] + ([self.documents["download"]] if self.documents else [])
         return {step["script"] for request in requests for step in request.get("prepare", []) if "script" in step}
 
     def note(self, event: str, **fields: Any) -> None:

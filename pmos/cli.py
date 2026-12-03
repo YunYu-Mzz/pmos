@@ -3,8 +3,12 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import fcntl
 import json
+import os
+import re
 import signal
+import subprocess
 import sys
 import time
 from pathlib import Path
@@ -14,9 +18,310 @@ from .engine import Engine, enqueue
 from .faults import Fault
 from .ledger import Ledger
 from .province import Province, province_ids
-from .province import REPO
+from .province import PROVINCES, REPO
+from .province_registry import PRODUCTION_PROVINCES, SAMPLING_PROVINCES, registration
 from .spec import SpecError
-from .state import StateStore
+from .state import StateStore, code as state_code, now_iso
+
+
+ADAPTING_PROVINCES = frozenset({"heilongjiang", "tianjin"})
+_ADAPTING_READ_ONLY = frozenset({"check", "datasets", "status", "health"})
+_ADAPTING_ARGUMENTS = {
+    "capture": ("minutes",),
+    "candidate": ("index", "id", "name", "period", "start", "date_field", "transport", "file"),
+    "menu-tree": (),
+    "menu-observe": ("menus", "max_business_requests"),
+    "sample-session": ("tasks_sha256", "account_alias", "max_business_requests"),
+}
+_PRODUCTION_ARGUMENTS = {
+    "first-handoff": ("account_alias", "datasets", "budget", "trial_date", "keepalive_dataset", "keepalive_period"),
+    "accept": ("preserve_existing_page",),
+    "candidate-run": ("datasets", "max_requests"),
+    "pause": (), "resume": (), "stop-all": (),
+    "extend-budget": ("add",), "unlimit-budget": ("phase",),
+    "backfill": ("datasets", "dry_run"), "extend-scope": (),
+    "ack": ("reason",), "release-hold": ("dataset", "all", "reason"),
+    "hold-dataset": ("datasets", "reason"),
+    "settle-unknown": ("attempt",),
+    "accept-quarantined": ("attempt",),
+    "review-directory-ownership": ("attempt", "decision", "source_sha256"),
+    "recollect-directory-page": ("attempt", "source_sha256"),
+    "recover-directory-snapshot": ("attempt", "date", "source_sha256", "evidence_run", "result_sha256"),
+    "reopen-settled": ("dataset", "periods", "scope", "reason"),
+    "review-attempt": ("attempt", "decision"),
+    "review-unsent-attempt": ("attempt",),
+}
+_PRODUCTION_EXTRA_COMMANDS = frozenset({"retire-scope", "backfill-scopes", "backfill-early-rechecks", "observe-menus"})
+
+
+def _adapting_code_revision() -> tuple[str, str]:
+    """Prefer the checkout's HEAD; archived deployments carry RELEASE.json instead."""
+    try:
+        result = subprocess.run(["git", "-C", str(REPO), "rev-parse", "--is-inside-work-tree"],
+                                check=True, capture_output=True, text=True, timeout=5)
+        if result.stdout.strip() not in ("true", "false"):
+            raise ValueError("git_repository_status_invalid")
+        in_repository = result.stdout.strip() == "true"
+    except (FileNotFoundError, subprocess.CalledProcessError):
+        in_repository = False
+    if in_repository:
+        result = subprocess.run(["git", "-C", str(REPO), "rev-parse", "HEAD"],
+                                check=True, capture_output=True, text=True, timeout=5)
+        code_sha, source = result.stdout.strip(), "git"
+    else:
+        metadata = json.loads((REPO / "RELEASE.json").read_text(encoding="utf-8"))
+        if not isinstance(metadata, dict):
+            raise ValueError("release_metadata_invalid")
+        code_sha, source = metadata.get("commit"), "release"
+    # Keep the exact commit spelling accepted by fleet.release_package.
+    if not isinstance(code_sha, str) or re.fullmatch(r"[0-9a-f]{40}(?:[0-9a-f]{24})?", code_sha) is None:
+        raise ValueError("code_sha_invalid")
+    return code_sha, source
+
+
+def _record_adapting_operation(province: Province, args, *, arguments=None, instance=None) -> dict:
+    """Durably record intent before dispatch; project only non-credential CLI fields."""
+    try:
+        code_sha, source = _adapting_code_revision()
+        record = {
+            "at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+            "province": province.id,
+            "command": args.command,
+            "arguments": arguments if arguments is not None else {
+                key: getattr(args, key) for key in _ADAPTING_ARGUMENTS[args.command]},
+            "approval": getattr(args, "approval", None),
+            "code_sha": code_sha,
+            "code_sha_source": source,
+        }
+        instance = province.instance() if instance is None else instance
+        instance.mkdir(parents=True, exist_ok=True)
+        with (instance / "operations.jsonl").open("a", encoding="utf-8") as stream:
+            fcntl.flock(stream, fcntl.LOCK_EX)
+            stream.write(json.dumps(record, ensure_ascii=False, default=str) + "\n")
+            stream.flush()
+            os.fsync(stream.fileno())
+        return record
+    except (OSError, ValueError, subprocess.SubprocessError):
+        raise ValueError("adapting_operation_log_failed") from None
+
+
+def _adapting_province(args) -> Province | None:
+    """Two independent locks; old profiles keep the original dispatch path."""
+    if getattr(args, "command", None) is None:
+        return None
+    try:
+        profile = json.loads((PROVINCES / args.target / "province.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        # Preserve the old release's error/validation order for non-adapting profiles.
+        profile = {}
+    release = profile.get("release") if isinstance(profile, dict) else None
+    mode = release.get("mode") if isinstance(release, dict) else None
+    if not isinstance(mode, str):
+        mode = None
+    sampling = args.target in SAMPLING_PROVINCES
+    production = args.target in PRODUCTION_PROVINCES
+    listed = args.target in ADAPTING_PROVINCES or sampling or production
+    stages = {"adapting": args.target in ADAPTING_PROVINCES, "sampling": sampling, "production": production}
+    if not listed or stages.get(mode) is True:
+        stage = mode
+    else:
+        stage = next(name for name, allowed in stages.items() if allowed)
+    if not listed and mode not in ("adapting", "sampling", "production"):
+        return None
+    if not listed:
+        raise ValueError(stage + "_province_not_allowed")
+    if mode != stage:
+        raise ValueError(stage + "_release_mode_required")
+    if stage == "production":
+        if (args.command not in _ADAPTING_READ_ONLY and args.command not in _PRODUCTION_ARGUMENTS
+                and args.command not in _PRODUCTION_EXTRA_COMMANDS):
+            raise ValueError("production_command_disabled:" + args.command)
+        if args.command == "accept" and args.preserve_existing_page:
+            raise ValueError("production_accept_preserve_flag_unsupported")
+        if ((args.command in _PRODUCTION_ARGUMENTS or args.command in _PRODUCTION_EXTRA_COMMANDS)
+                and not _production_dry_run(args)
+                and not (getattr(args, "approval", None) or "").strip()):
+            raise ValueError("approval_required")
+        province = Province.load(args.target)
+        province.production_release = True
+        return province
+    allowed = ({"capture", "menu-tree", "menu-observe", "sample-session"} if stage == "sampling" else
+               {"capture", "menu-tree", "menu-observe", "candidate"})
+    if args.command not in _ADAPTING_READ_ONLY and args.command not in allowed:
+        raise ValueError(stage + "_command_disabled:" + args.command)
+    if args.command in ("capture", "menu-tree", "menu-observe", "sample-session") and not args.approval.strip():
+        raise ValueError("approval_required")
+    province = Province.load(args.target)
+    province.sampling_release = stage == "sampling"
+    if args.command in _ADAPTING_ARGUMENTS and args.command != "sample-session":
+        _record_adapting_operation(province, args)
+    return province
+
+
+def _production_dry_run(args):
+    return args.command in ("backfill", "backfill-scopes", "backfill-early-rechecks") and args.dry_run
+
+
+def _record_production_operation(province, args, *, instance=None):
+    keys = _PRODUCTION_ARGUMENTS.get(args.command, ("plan",))
+    if args.command == "candidate-run" and args.inspect_navigation:
+        keys = (*keys, "inspect_navigation")
+        if args.require_ready_portal:
+            keys = (*keys, "require_ready_portal")
+        if args.inspect_attachment_controls is not None:
+            keys = (*keys, "inspect_attachment_controls")
+        if args.inspect_attachment_click is not None:
+            keys = (*keys, "inspect_attachment_click")
+    if args.command == "observe-menus":
+        keys = ("menus", "date", "sentinels", "max_menu_business", "max_entry_business",
+                "max_business_requests", "max_requests", "menu_tree")
+        if args.default_conditions:
+            keys = (*keys, "default_conditions")
+    if args.command == "recollect-directory-page":
+        keys = (*keys, *(key for key in ("after_unsent", "after_rejected", "rejected_sha256")
+                         if getattr(args, key) is not None))
+    return _record_adapting_operation(province, args, arguments={
+        key: getattr(args, key) for key in keys}, instance=instance)
+
+
+def _production_command(province, args):
+    from contextlib import closing
+    from functools import partial
+    from . import production
+    from .browser.observation import province_owner
+    from .production_accounting import AUTH_RECOLLECT_CATEGORIES, NAVIGATION_AUTH_RECOLLECT_REASON, reset_exhausted_retry
+    from .production_handoff import first_handoff
+    from .province_registry import registration
+
+    registration(province.id)
+
+    command = args.command
+    record = partial(_record_production_operation, province, args)
+    if command == "observe-menus":
+        from .production_menu_observation import Limits, run_menu_observation
+
+        async def observe():
+            return await run_menu_observation(
+                province, args.menus, args.date, args.sentinels,
+                Limits(args.max_menu_business, args.max_entry_business, args.max_business_requests, args.max_requests),
+                args.approval, menu_tree=args.menu_tree, attach=_production_page, stopped=_stop_event(), record=record)
+
+        result = asyncio.run(observe())
+        _print(result)
+        if not result["ok"]:
+            raise ValueError("native_menu_batch_stopped:" + result["reason"])
+        return
+    if command == "candidate-run":
+        from .production_candidates import run_candidates
+
+        async def run():
+            return await run_candidates(province, args.datasets.split(","), args.max_requests, args.approval,
+                                        attach=_production_page, stopped=_stop_event(), record=record,
+                                        inspect_navigation=args.inspect_navigation,
+                                        require_ready_portal=args.require_ready_portal,
+                                        attachment_rows=args.inspect_attachment_controls,
+                                        attachment_click=args.inspect_attachment_click,
+                                        **({"directory_evidence": True} if getattr(args, "directory_evidence", False) else {}))
+
+        _print(asyncio.run(run()))
+        return
+    if command in ("first-handoff", "accept"):
+        with province_owner(province.id):
+            if command == "first-handoff":
+                _print(first_handoff(province, args, code_revision=_adapting_code_revision, record=record))
+            else:
+                handoff = acceptance_gate(province)
+                if StateStore(province.instance() / "state").control().get("stop_all"):
+                    raise ValueError("stop_all_requested")
+                record()
+
+                async def run_accept():
+                    return await production.accept(province, handoff, attach=_production_page, stopped=_stop_event())
+
+                _print(asyncio.run(run_accept()))
+        return
+    if command == "settle-unknown":
+        with province_owner(province.id):
+            _print(production.settle_unknown(province, args.attempt, record=record))
+        return
+    if command == "accept-quarantined":
+        from .production_quarantine import accept_quarantined
+        _print(accept_quarantined(province, args.attempt, approval=args.approval))
+        return
+    if command == "review-directory-ownership":
+        from .production_quarantine import review_directory_ownership
+        _print(review_directory_ownership(province, args.attempt, decision=args.decision, source_sha256=args.source_sha256,
+                                          approval=args.approval, record=record))
+        return
+    if command == "recollect-directory-page":
+        from .production_directory_recollect import recollect_directory_page
+        _print(recollect_directory_page(province, args.attempt, source_sha256=args.source_sha256,
+                                        approval=args.approval, record=record, after_unsent=args.after_unsent,
+                                        after_rejected=args.after_rejected, rejected_sha256=args.rejected_sha256))
+        return
+    if command == "recover-directory-snapshot":
+        from .production_directory_snapshot import authorize
+        _print(authorize(province, args.attempt, day=args.date, source_sha256=args.source_sha256,
+                         run=args.evidence_run, result_sha256=args.result_sha256, approval=args.approval, record=record))
+        return
+    if command == "reopen-settled":
+        from .production_reopen import reopen_settled
+        _print(reopen_settled(province, args.dataset, args.periods, scope=args.scope, reason=args.reason,
+                              approval=args.approval))
+        return
+    if command == "review-attempt":
+        from .production_review import review_attempt
+        _print(review_attempt(province, args.attempt, decision=args.decision, approval=args.approval))
+        return
+    if command == "review-unsent-attempt":
+        from .production_review import review_unsent_attempt
+        _print(review_unsent_attempt(province, args.attempt, approval=args.approval))
+        return
+    if command == "backfill-scopes":
+        from .production_scopes import backfill_scopes
+        _print(backfill_scopes(province, args.datasets.split(","), approval=args.approval, dry_run=args.dry_run))
+        return
+    if command == "backfill-early-rechecks":
+        from .production_early_recheck import backfill
+        _print(backfill(province, approval=args.approval, dry_run=args.dry_run))
+        return
+    if command == "ack" and (args.reason in AUTH_RECOLLECT_CATEGORIES
+                              or province.id == "heilongjiang" and args.reason == NAVIGATION_AUTH_RECOLLECT_REASON):
+        from .production_review import acknowledge_auth_block
+        _print(acknowledge_auth_block(province, args.reason, approval=args.approval, record=record))
+        return
+    if command == "retire-scope":
+        with province_owner(province.id):
+            cmd_retire_scope(province, args)
+        return
+    if not (province.instance() / "ledger.sqlite3").is_file():
+        raise ValueError("production_handoff_required")
+    if command == "hold-dataset":
+        with closing(Ledger(province.instance() / "ledger.sqlite3", read_only=True)) as ledger:
+            handoff = production.ensure_receipt(ledger, province)
+        _print(_hold_datasets(province, args, handoff["scope"], record))
+        return
+    with closing(Ledger(province.instance() / "ledger.sqlite3", read_only=_production_dry_run(args))) as ledger:
+        production.ensure_receipt(ledger, province)
+        if not _production_dry_run(args):
+            record()
+        if command in ("extend-budget", "unlimit-budget"):
+            result = (ledger.extend_handoff(args.add, args.approval) if command == "extend-budget"
+                      else ledger.unlimit_handoff(args.phase, args.approval))
+            _print(result)
+            return
+        if command == "resume":
+            reset_exhausted_retry(ledger)
+    if command == "stop-all":
+        _print(StateStore(province.instance() / "state").set_control(stop_all=True))
+    elif command == "resume":
+        _print(StateStore(province.instance() / "state").set_control(collect=True, paused=False, stop_all=False))
+    elif command == "extend-scope":
+        production.validate_scope(province, json.loads(args.plan.read_text(encoding="utf-8"))["order"])
+        cmd_extend_scope(province, args)
+    else:
+        {"pause": cmd_control, "backfill": cmd_backfill, "ack": cmd_ack,
+         "release-hold": cmd_release_hold}[command](province, args)
 
 
 def _print(value) -> None:
@@ -72,16 +377,34 @@ def cmd_datasets(province: Province, args) -> None:
 
 def cmd_status(province: Province, args) -> None:
     from .reporting import ledger_snapshot, status_metrics
+    production_release = getattr(province, "production_release", False)
     if getattr(args, "mail", False):
         # For a status mail bridge: counts and timestamps only, read-only.
-        _print({"province": province.id, **status_metrics(province.instance())})
+        status = {"province": province.id, **status_metrics(province.instance())}
+        if production_release:
+            from .production import production_status
+            status.update(production_status(province.instance(), province.datasets()))
+            if requests := status.get("business_requests"):
+                status["requests_last_hour"] = requests["charged_last_hour"]
+            if (retry := status.get("site_retry")) and not status["blocked"]:
+                status["headline"] = "站点不可达，退避次数已达上限" if retry["exhausted"] else "站点不可达，等待自动重试"
+        _print(status)
         return
-    _print({"province": province.id, "release": "offline_only", **ledger_snapshot(province.instance() / "ledger.sqlite3")})
+    release = "sampling" if getattr(province, "sampling_release", False) else "offline_only"
+    status = {"province": province.id, "release": release, **ledger_snapshot(province.instance() / "ledger.sqlite3")}
+    if production_release:
+        from .production import production_status
+        status.update(release="production", **production_status(
+            province.instance(), province.datasets(), recheck_items=getattr(args, "sampling_empty_rechecks", False)))
+    _print(status)
 
 
 def cmd_health(province: Province, args) -> None:
     from .health import health
-    _print(health(province.instance(), province.id, args.unit_state))
+    if getattr(province, "production_release", False):
+        _print(health(province.instance(), province.id, args.unit_state, production=True))
+    else:
+        _print(health(province.instance(), province.id, args.unit_state))
 
 
 def cmd_control(province: Province, args) -> None:
@@ -110,26 +433,52 @@ def cmd_release_hold(province: Province, args) -> None:
     if not args.approval.strip():
         raise ValueError("approval_required")
     state = StateStore(province.instance() / "state")
-    holds = state.read("dataset_holds", {}) or {}
-    if getattr(args, "all", False):
-        if args.dataset:
-            raise ValueError("dataset_or_all")
-        names = [name for name, hold in holds.items() if hold["reason"] == args.reason]
-        if not names:
-            raise ValueError("no_dataset_hold")
-    else:
-        current = holds.get(args.dataset)
-        if current is None:
-            raise ValueError("no_dataset_hold")
-        if current["reason"] != args.reason:
-            raise ValueError("hold_reason_mismatch")
-        names = [args.dataset]
+    cleared_streaks = {}
+    with state.edit_dataset_holds() as holds:
+        if getattr(args, "all", False):
+            if args.dataset:
+                raise ValueError("dataset_or_all")
+            names = [name for name, hold in holds.items() if hold["reason"] == args.reason]
+            if not names:
+                raise ValueError("no_dataset_hold")
+        else:
+            current = holds.get(args.dataset)
+            if current is None:
+                raise ValueError("no_dataset_hold")
+            if current["reason"] != args.reason:
+                raise ValueError("hold_reason_mismatch")
+            names = [args.dataset]
+        if (args.reason.startswith("unsent:") and province.id in PRODUCTION_PROVINCES
+                and registration(province.id).release_hold_resets_unsent_streak):
+            # Persist the reset before the worker can see the dataset as released.
+            streaks = state.read("unsent_streaks", {}) or {}
+            cleared_streaks = {name: streaks.get(name, 0) for name in names}
+            if any(name in streaks for name in names):
+                state.write("unsent_streaks", {name: streak for name, streak in streaks.items()
+                                              if name not in cleared_streaks})
+        for name in names:
+            del holds[name]
     for name in names:
-        del holds[name]
-    state.write("dataset_holds", holds)
-    for name in names:
-        state.event("dataset_released", dataset=name, reason=args.reason, approval=args.approval)
+        details = {"unsent_streak_cleared": cleared_streaks[name]} if name in cleared_streaks else {}
+        state.event("dataset_released", dataset=name, reason=args.reason, approval=args.approval, **details)
     _print({"released": names, "reason": args.reason})
+
+
+def _hold_datasets(province, args, scope, record):
+    reason = state_code(args.reason)
+    names = [name.strip() for name in args.datasets.split(",")]
+    if len(names) != len(set(names)) or not set(names) <= set(scope):
+        raise ValueError("hold_datasets_must_be_distinct_and_in_handoff_scope")
+    state = StateStore(province.instance() / "state")
+    with state.edit_dataset_holds() as holds:
+        existing = {name: holds[name]["reason"] for name in names if name in holds}
+        added = [name for name in names if name not in holds]
+        record()
+        for name in added:
+            holds[name] = {"reason": reason, "status": "paused", "source": "operator", "at": now_iso()}
+    for name in added:
+        state.event("dataset_held", dataset=name, reason=reason, status="paused", approval=args.approval)
+    return {"held": added, "already_held": existing, "reason": reason}
 
 
 def cmd_skip_lapse(province: Province, args) -> None:
@@ -420,7 +769,7 @@ def cmd_try_report(province: Province, args) -> None:
     if getattr(args, "scope", None):
         from .spec import scope_key
         scope = scope_key(json.loads(args.scope))
-        if scope not in {key for key, _ in spec.scope_items()}:
+        if scope not in spec.scope_index():
             raise ValueError("scope_not_of_this_report")
     ledger = Ledger(province.instance() / "ledger.sqlite3")
     try:
@@ -637,10 +986,52 @@ def cmd_prioritize(province: Province, args) -> None:
     unknown = [e["dataset"] for e in entries if e["dataset"] not in province.datasets()]
     if unknown or (not entries and not args.clear):
         raise ValueError("prioritize_datasets_unknown:" + ",".join(unknown) if unknown else "prioritize_datasets_required")
+    ledger_path = province.instance() / "ledger.sqlite3"
+    if ledger_path.is_file():
+        from contextlib import closing
+        with closing(Ledger(ledger_path, read_only=True)) as ledger:
+            handoff = ledger.handoff()
+        if handoff is not None:
+            outside = [entry["dataset"] for entry in entries if entry["dataset"] not in handoff["scope"]]
+            if outside:
+                raise ValueError("prioritize_datasets_outside_scope:" + ",".join(outside))
     state.write("priority_datasets", entries)
     state.event("datasets_prioritized", datasets=",".join(
         e["dataset"] + (f":{e['items']}" if e["items"] else "") for e in entries) or "-")
     _print({"province": province.id, "priority_datasets": entries})
+
+
+def cmd_retire_scope(province: Province, args) -> dict:
+    """Offline: permanently remove approved duplicate datasets from a registered production handoff."""
+    plan = json.loads(args.plan.read_text(encoding="utf-8"))
+    if not isinstance(plan, dict) or set(plan) != {"retire"}:
+        raise ValueError("scope_retirement_plan_invalid")
+    instance = province.instance()
+    path = instance / "ledger.sqlite3"
+    if not path.is_file():
+        raise ValueError("production_handoff_required")
+    cursor = None
+    cursor_path = instance / "state" / "page_cursor.json"
+    if cursor_path.is_file():
+        try:
+            cursor = json.loads(cursor_path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            raise ValueError("scope_retirement_cursor_unreadable") from None
+    in_flight = []
+    if isinstance(cursor, dict) and isinstance(cursor.get("dataset"), str):
+        in_flight.append(cursor["dataset"])
+    from contextlib import closing
+    with closing(Ledger(path)) as ledger:
+        from .production import ensure_receipt
+        ensure_receipt(ledger, province)
+        result = ledger.retire_scope(plan["retire"], args.approval, in_flight=in_flight)
+    state = StateStore(instance / "state")
+    state.event("scope_retired", datasets=[entry["dataset"] for entry in result["retired"]],
+                aliases={entry["dataset"]: entry["alias_of"] for entry in result["retired"]},
+                receipt_sha256=result["receipt_sha256"])
+    output = {"province": province.id, **result}
+    _print(output)
+    return output
 
 
 def cmd_backfill(province: Province, args) -> None:
@@ -654,7 +1045,9 @@ def cmd_backfill(province: Province, args) -> None:
     """
     names = [name for name in args.datasets.split(",") if name]
     specs = province.datasets()
-    ledger = Ledger(province.instance() / "ledger.sqlite3")
+    production = getattr(province, "production_release", False)
+    ledger = Ledger(province.instance() / "ledger.sqlite3", read_only=True) if production and args.dry_run else Ledger(
+        province.instance() / "ledger.sqlite3")
     try:
         handoff = ledger.handoff()
         if handoff is None:
@@ -666,18 +1059,28 @@ def cmd_backfill(province: Province, args) -> None:
         plan = {}
         for name in names:
             spec = specs[name]
-            if spec.period["kind"] != "day":
+            if not production and spec.period["kind"] != "day":
                 raise ValueError("backfill_day_reports_only:" + name)
             known = [p for p in (ledger.oldest_task_period(name), min(legacy.get(name, {}) or [""]) or None) if p]
             if not known:
                 raise ValueError("backfill_nothing_known:" + name)
             before = min(known)
-            days = sum(p < before for p in spec.periods_to_collect())
             options = len(spec.scope_items())
-            plan[name] = {"before": before, "days": days, "options": options, "requests_at_most": days * options}
+            if production:
+                from .production import annual_periods
+                eligible = annual_periods(spec)
+                periods_before = sum(p < before for p in eligible)
+                pages = spec.request.get("pagination", {}).get("max_pages", 500) if "pagination" in spec.request else 1
+                plan[name] = {"before": before, "periods": periods_before, "options": options,
+                              "requests_at_most": periods_before * options * pages}
+            else:
+                days = sum(p < before for p in spec.periods_to_collect())
+                plan[name] = {"before": before, "days": days, "options": options, "requests_at_most": days * options}
         result = {"province": province.id, "backfill": plan,
                   "requests_at_most": sum(item["requests_at_most"] for item in plan.values()),
                   "budget": ledger.request_budget(), "used": ledger.attempts_since_handoff()}
+        if production:
+            result["count_scope"] = "scheduled_data_pages_before_oldest_known_period"
         if args.dry_run:
             _print({**result, "dry_run": True})
             return
@@ -758,8 +1161,103 @@ def cmd_cutover(province: Province, args) -> None:
             "ledger": result["ledger"]})
 
 
+async def _observation_page(province: Province, *, unique_site_page=False):
+    """Attach to one existing page without work-page creation, navigation or frame resets."""
+    from playwright.async_api import async_playwright
+    from .browser.attach import cdp_endpoint, select_page
+
+    playwright = await async_playwright().start()
+    try:
+        config = province.browser_config()
+        browser = await playwright.chromium.connect_over_cdp(cdp_endpoint(config))
+        page = select_page(browser, province.origin, None if unique_site_page else config.get("page_url_contains"))
+        return playwright, page
+    except BaseException:
+        await playwright.stop()
+        raise
+
+
+async def _production_page(province: Province):
+    return await _observation_page(province, unique_site_page=True)
+
+
+async def _capture_observer(province: Province):
+    from .browser.session import Recorder
+    playwright, page = await _observation_page(province)
+    try:
+        recorder = Recorder(province.origin, province.instance() / "captures" / f"{time.strftime('%Y%m%d-%H%M%S')}.jsonl")
+        tasks: set = set()
+
+        def spawn(coroutine):
+            task = asyncio.ensure_future(coroutine)
+            tasks.add(task)
+            task.add_done_callback(tasks.discard)
+
+        recorder.attach(page.context, spawn)
+        return playwright, recorder
+    except BaseException:
+        await playwright.stop()
+        raise
+
+
+async def _menu_recon(province, args):
+    from .recon import menu_observe, menu_tree
+    if args.command == "menu-observe" and not (province.instance() / "evidence/menu_tree.json").is_file():
+        raise ValueError("observation_menu_tree_required")
+    playwright, page = await _observation_page(province)
+    try:
+        result = (await menu_tree(page, province) if args.command == "menu-tree" else
+                  await menu_observe(page, province, args.menus, args.max_business_requests))
+        _print({**result, "menus": len(result["menus"]) if isinstance(result["menus"], list) else result["menus"]})
+        if not result["ok"]:
+            if result["requests"]["reason"] == "observation_tree_business_attempt" and not result["requests"]["needs_review"]:
+                raise ValueError("observation_tree_business_attempt")
+            raise ValueError("observation_stopped_requires_review:" + str(result["requests"]["reason"]))
+    except OSError:
+        raise ValueError("observation_evidence_unavailable") from None
+    finally:
+        await playwright.stop()
+
+
+async def _sample_session(province, args):
+    import sqlite3
+
+    from .sampling import load_plan, run_session
+    try:
+        plan = load_plan(province, args.tasks, args.tasks_sha256, args.account_alias)
+        result = await run_session(province, plan, args.max_business_requests, args.approval,
+                                   args.account_alias, attach=_observation_page,
+                                   record_intent=lambda: _record_adapting_operation(province, args))
+    except (OSError, sqlite3.Error):
+        raise ValueError("sampling_local_io_failed") from None
+    _print(result)
+    if not result["ok"]:
+        raise ValueError("sampling_session_stopped:" + str(result["reason"]))
+
+
+def _menus_arg(value):
+    menus = [part.strip() for part in value.split(",")]
+    if (not all(menus) or len(set(menus)) != len(menus)
+            or any("?" in menu or "://" in menu or any(ord(char) < 32 for char in menu) for menu in menus)):
+        raise argparse.ArgumentTypeError("menus must be distinct loaded menu IDs/local routes without query values")
+    return menus
+
+
+def _business_budget_arg(value):
+    try:
+        budget = int(value)
+    except ValueError:
+        budget = 0
+    if budget <= 0:
+        raise argparse.ArgumentTypeError("business request budget must be a positive integer")
+    return budget
+
+
 async def _capture(province: Province, minutes: float) -> None:
-    playwright, _, _, recorder = await _browser(province, record=True)
+    if province.id in ADAPTING_PROVINCES | SAMPLING_PROVINCES:
+        playwright, recorder = await _capture_observer(province)
+    else:
+        playwright, _, _, recorder = await _browser(province, record=True)
     try:
         print(f"Recording {province.name} API calls to {recorder.path} for {minutes} min; "
               "open the report and click query/export in the browser. Ctrl-C to finish.", file=sys.stderr)
@@ -865,7 +1363,10 @@ def main(argv: list[str] | None = None) -> int:
         d.add_argument("--status")
         d.add_argument("--scopes", action="store_true", help="list scope keys and values")
         st_parser = commands.add_parser("status", help="instance status (no browser, no requests)")
-        st_parser.add_argument("--mail", action="store_true", help="the metrics a status mail needs, as JSON")
+        status_flags = st_parser.add_mutually_exclusive_group() if pid in PRODUCTION_PROVINCES else st_parser
+        status_flags.add_argument("--mail", action="store_true", help="the metrics a status mail needs, as JSON")
+        if pid in PRODUCTION_PROVINCES:
+            status_flags.add_argument("--sampling-empty-rechecks", action="store_true", help="list retained empty pages and their rechecks")
         h = commands.add_parser("health", help="read-only fleet health (no archive scan)")
         h.add_argument("--unit-state", choices=("active", "inactive", "failed", "activating", "deactivating",
                                                  "reloading", "maintenance", "refreshing", "unknown"))
@@ -883,10 +1384,28 @@ def main(argv: list[str] | None = None) -> int:
         sl.add_argument("--approval", required=True, help="the user's words, verbatim")
         st = commands.add_parser("settle-unknown", help="mark an interrupted attempt as unknown after review")
         st.add_argument("attempt", type=int)
-        ra = commands.add_parser("review-attempt",
-                                 help="offline: after review, settle the failed attempt of a local-fault block")
+        ra = commands.add_parser("review-attempt", help="offline: review a failed collection attempt")
         ra.add_argument("attempt", type=int)
-        ra.add_argument("--decision", required=True, choices=("not_sent", "isolated"))
+        if pid in PRODUCTION_PROVINCES:
+            hold = commands.add_parser("hold-dataset", help="pause collection for one or more approved datasets")
+            hold.add_argument("datasets", help="comma-separated dataset IDs")
+            hold.add_argument("--reason", required=True, help="a fixed lowercase reason code")
+            hold.add_argument("--approval", required=True, help="the user's approval, verbatim")
+            from .production_review import (RECOLLECT_AFTER_RELOGIN, RELEASE_ENTRY_RELOAD, RELEASE_LEGACY_DEFAULT,
+                                            RETRY_EMPTY_RESPONSE)
+            review_decisions = ("retry", "isolated", RECOLLECT_AFTER_RELOGIN)
+            if registration(pid).production_entry_drain_seconds is not None:
+                review_decisions += (RELEASE_ENTRY_RELOAD,)
+            if registration(pid).production_empty_response_retry_datasets:
+                review_decisions += (RETRY_EMPTY_RESPONSE,)
+            if pid == "heilongjiang" and registration(pid).production_legacy_default_unsent_retry_datasets:
+                review_decisions += (RELEASE_LEGACY_DEFAULT,)
+            unsent = commands.add_parser("review-unsent-attempt", help="offline: release a failed identity with a proven unsent target")
+            unsent.add_argument("attempt", type=int)
+            unsent.add_argument("--approval", required=True, help="the user's approval, verbatim")
+        else:
+            review_decisions = ("not_sent", "isolated")
+        ra.add_argument("--decision", required=True, choices=review_decisions)
         ra.add_argument("--approval", required=True, help="the user's approval, verbatim")
         commands.add_parser("run", help="attach to the logged-in browser and run the worker")
         accept = commands.add_parser("accept", help="acceptance run: only with a handoff receipt, stops at its budget")
@@ -1001,6 +1520,114 @@ def main(argv: list[str] | None = None) -> int:
         im.add_argument("--approval", required=True, help="the user's approval, verbatim")
         c = commands.add_parser("capture", help="record the page's own API calls while a human browses")
         c.add_argument("--minutes", type=float, default=10)
+        if pid in ADAPTING_PROVINCES | SAMPLING_PROVINCES:
+            c.add_argument("--approval", required=True, help="the user's approval, verbatim")
+            tree = commands.add_parser("menu-tree", help="read loaded menu data with zero business requests")
+            tree.add_argument("--approval", required=True, help="the user's approval, verbatim")
+            observe = commands.add_parser("menu-observe", help="observe loaded menus sequentially within a business budget")
+            observe.add_argument("--menus", required=True, type=_menus_arg)
+            observe.add_argument("--max-business-requests", required=True, type=_business_budget_arg)
+            observe.add_argument("--approval", required=True, help="the user's approval, verbatim")
+        if pid in SAMPLING_PROVINCES:
+            session = commands.add_parser("sample-session", help="foreground: only explicit sample identities, finite business budget")
+            session.add_argument("--tasks", type=Path, required=True, help="private JSON list of exact dataset/period/dimensions/page tasks")
+            session.add_argument("--tasks-sha256", required=True)
+            session.add_argument("--account-alias", required=True, help="stable non-secret instance account alias")
+            session.add_argument("--max-business-requests", type=_business_budget_arg, required=True)
+            session.add_argument("--approval", required=True, help="the user's approval, verbatim")
+        if pid in PRODUCTION_PROVINCES:
+            if registration(pid).production_menu_observation:
+                mo = commands.add_parser("observe-menus", help="observe reviewed native menus with the worker stopped")
+                mo.add_argument("--menus", required=True, type=_menus_arg, help="ordered inventory aliases")
+                mo.add_argument("--menu-tree", type=Path, help="reviewed private menu_tree.json (default: instance evidence)")
+                conditions = mo.add_mutually_exclusive_group(required=True)
+                conditions.add_argument("--date", help="fixed China calendar day for the native filters")
+                conditions.add_argument("--default-conditions", action="store_true",
+                                        help="keep the native filters and allow at most one verified target per menu")
+                mo.add_argument("--sentinels", type=int, help="fixed date only: stop if the first N menus are unavailable")
+                mo.add_argument("--max-menu-business", required=True, type=int)
+                mo.add_argument("--max-entry-business", required=True, type=int)
+                mo.add_argument("--max-business-requests", required=True, type=int)
+                mo.add_argument("--max-requests", required=True, type=int, help="cap for all HTTP routes")
+                mo.add_argument("--approval", required=True, help="the user's approval, verbatim")
+            if registration(pid).production_candidate_runs:
+                cr = commands.add_parser("candidate-run", help="run fixed-day candidates with a total request cap")
+                cr.add_argument("--datasets", required=True, help="comma separated dataset IDs")
+                mode = cr.add_mutually_exclusive_group()
+                mode.add_argument("--inspect-navigation", action="store_true",
+                                help="inspect registered menus; at most 150 site requests")
+                if registration(pid).production_directory_evidence:
+                    mode.add_argument("--directory-evidence", action="store_true",
+                                      help="inspect one held shared directory with at most one native first-page query")
+                cr.add_argument("--require-ready-portal", action="store_true",
+                                help="reuse an already loaded entry page and menu tree for inspection")
+                cr.add_argument("--inspect-attachment-controls", nargs="+", type=int, metavar="ROW",
+                                help="with --inspect-navigation, allow one verified native query and inspect up to five zero-based rows")
+                cr.add_argument("--inspect-attachment-click", type=int, metavar="ROW",
+                                help="inspect one native attachment click on a row named in --inspect-attachment-controls")
+                cr.add_argument("--max-requests", type=int, required=True, help="cap for all site requests")
+                cr.add_argument("--approval", required=True, help="the user's approval, verbatim")
+            if registration(pid).production_scoped_options:
+                bs = commands.add_parser("backfill-scopes", help="offline: seed option scopes for existing handoff datasets")
+                bs.add_argument("--datasets", required=True, help="comma separated")
+                bs.add_argument("--approval", help="the user's approval, verbatim")
+                bs.add_argument("--dry-run", action="store_true", help="only count missing tasks")
+            if registration(pid).production_early_rechecks:
+                er = commands.add_parser("backfill-early-rechecks", help="offline: register one recheck per early settled day and scope")
+                er.add_argument("--approval", help="the user's approval, verbatim")
+                er.add_argument("--dry-run", action="store_true", help="only count eligible tasks")
+            for name in ("accept", "pause", "resume", "stop-all", "settle-unknown"):
+                commands.choices[name].add_argument("--approval", help="required for production, verbatim")
+            retire = commands.add_parser("retire-scope", help="offline: permanently remove approved duplicate datasets")
+            retire.add_argument("--plan", required=True, type=Path,
+                                help="JSON with retire entries containing dataset, alias_of and reason")
+            retire.add_argument("--approval", required=True, help="the user's approval, verbatim")
+            aq = commands.add_parser("accept-quarantined", help="offline: accept one complete isolated answer with the worker stopped")
+            aq.add_argument("attempt", type=int)
+            aq.add_argument("--approval", required=True, help="the user's approval, verbatim")
+            if registration(pid).production_directory_ownership:
+                review = commands.add_parser("review-directory-ownership",
+                                             help="offline: review one isolated directory response with the worker stopped")
+                review.add_argument("attempt", type=int)
+                review.add_argument("--decision", choices=("accept", "reject", "accept-recollected"), required=True,
+                                    help="accept-recollected verifies an already sent, authorized replacement page")
+                review.add_argument("--source-sha256", required=True, help="SHA-256 of the reviewed original")
+                review.add_argument("--approval", required=True, help="the user's approval, verbatim")
+                recollect = commands.add_parser("recollect-directory-page",
+                                                help="offline: authorize one new attempt for a rejected directory page")
+                recollect.add_argument("attempt", type=int)
+                prior = recollect.add_mutually_exclusive_group()
+                prior.add_argument("--after-unsent", type=int,
+                                   help="reauthorize after this exact replacement was proved not sent")
+                prior.add_argument("--after-rejected", type=int,
+                                   help="reauthorize once after this sent replacement was reviewed and rejected for a wrong page")
+                recollect.add_argument("--source-sha256", required=True, help="SHA-256 of the rejected original")
+                recollect.add_argument("--rejected-sha256", help="SHA-256 of the rejected replacement original")
+                recollect.add_argument("--approval", required=True, help="the user's approval, verbatim")
+                if registration(pid).production_directory_evidence:
+                    recover = commands.add_parser("recover-directory-snapshot",
+                                                  help="offline: preserve an unproved old page and authorize a new dated snapshot")
+                    recover.add_argument("attempt", type=int, help="the old formal first-page attempt")
+                    recover.add_argument("--date", required=True, help="the actual collection date (today in China)")
+                    recover.add_argument("--source-sha256", required=True, help="SHA-256 of the old formal original")
+                    recover.add_argument("--evidence-run", required=True, help="run of the local rows_bound candidate receipt")
+                    recover.add_argument("--result-sha256", required=True, help="SHA-256 of that candidate result")
+                    recover.add_argument("--approval", required=True, help="the user's approval, verbatim")
+            rs = commands.add_parser("reopen-settled", help="offline: approve one recollection of settled periods")
+            rs.add_argument("dataset")
+            rs.add_argument("periods", nargs="+")
+            rs.add_argument("--scope", default="", help="the exact task scope key, if scoped")
+            rs.add_argument("--reason", choices=("request_fixed", "period_incomplete"), required=True)
+            rs.add_argument("--approval", required=True, help="the user's approval, verbatim")
+            first = commands.add_parser("first-handoff", help="offline: hand off a stopped sampling or observation instance")
+            first.add_argument("--sample-instance", type=Path, required=True)
+            first.add_argument("--account-alias", required=True)
+            first.add_argument("--datasets", required=True, help="comma-separated enabled dataset IDs")
+            first.add_argument("--trial-date", required=True, help="exact China calendar date for trial tasks")
+            first.add_argument("--budget", type=_business_budget_arg, required=True)
+            first.add_argument("--keepalive-dataset")
+            first.add_argument("--keepalive-period")
+            first.add_argument("--approval", required=True, help="the user's approval, verbatim")
         cand = commands.add_parser("candidate", help="create a candidate spec from a captured call")
         cand.add_argument("index", type=int)
         cand.add_argument("--id", required=True)
@@ -1020,6 +1647,28 @@ def main(argv: list[str] | None = None) -> int:
         e.add_argument("--force-reason")
     args = parser.parse_args(argv)
     try:
+        adapting = _adapting_province(args)
+        if adapting is not None:
+            if (getattr(adapting, "production_release", False)
+                    and (args.command in _PRODUCTION_ARGUMENTS or args.command in _PRODUCTION_EXTRA_COMMANDS)):
+                try:
+                    _production_command(adapting, args)
+                except (OSError, __import__("sqlite3").Error):
+                    raise ValueError("production_local_io_failed") from None
+            elif args.command == "sample-session":
+                from .browser.observation import province_owner
+                with province_owner(adapting.id):
+                    asyncio.run(_sample_session(adapting, args))
+            elif args.command in ("capture", "menu-tree", "menu-observe"):
+                from contextlib import nullcontext
+                from .browser.observation import observation_owner, province_owner
+                owner = province_owner(adapting.id) if adapting.id in PRODUCTION_PROVINCES else nullcontext()
+                with owner, observation_owner(adapting.instance()):
+                    asyncio.run(_capture(adapting, args.minutes) if args.command == "capture" else _menu_recon(adapting, args))
+            else:
+                {"check": cmd_check, "datasets": cmd_datasets, "status": cmd_status,
+                 "health": cmd_health, "candidate": cmd_candidate}[args.command](adapting, args)
+            return 0
         if args.target == "jibei":
             from .migration.jibei import INVENTORY, summary
             if args.command in ("check", "datasets"):

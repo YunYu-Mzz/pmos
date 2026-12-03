@@ -1,0 +1,207 @@
+{
+  "id": "HL058",
+  "name": "现货处_调频辅助服务申报总电量及平均价格",
+  "status": "enabled",
+  "period": {
+    "kind": "day",
+    "start": "2026-01-01",
+    "end": "today",
+    "lag_days": 1
+  },
+  "request": {
+    "transport": "component",
+    "method": "POST",
+    "frame": "/pxf-dif-settlement-outnetpub/#/pxf-dif-settlement-outnetpub/pdblj/report/PdbljReport058",
+    "path": "/px-dif-settlement-infpubquery/pdbljReportController/pdbljReport058",
+    "existing_frame_only": true,
+    "component": "*",
+    "match": {
+      "__pmosHeilongjiangDataset": "HL058"
+    },
+    "call": "__pmosHeilongjiangQuery",
+    "prepare": [
+      {
+        "script": "heilongjiang_bind_query",
+        "args": {
+          "dataset": "HL058",
+          "title": "现货处_调频辅助服务申报总电量及平均价格",
+          "component": null,
+          "documentPath": "/pxf-dif-settlement-outnetpub/",
+          "route": "/pxf-dif-settlement-outnetpub/pdblj/report/PdbljReport058",
+          "menuIdentitySha256": "2494851b9d32fbfe27864ab83125864481fffc03403b30f0ec2d225fb0dcaf4f",
+          "periodKind": "day",
+          "preparePeriod": "{date}",
+          "preparePageSize": null,
+          "dateLabels": [
+            "选择日期"
+          ],
+          "queryText": "查 询",
+          "wirePageFields": null
+        }
+      }
+    ],
+    "match_request_body": {
+      "date": "{date}"
+    },
+    "args": [
+      "{date}",
+      1,
+      null
+    ]
+  },
+  "response": {
+    "kind": "json"
+  },
+  "source": {
+    "schema": "heilongjiang-dataset-source/1",
+    "batch": "HL2-B05",
+    "inventory_id": "HL058",
+    "inventory_coverage": "bound_nonempty",
+    "alias_of": null,
+    "parser": "pmos.adapters.heilongjiang.decode_candidate",
+    "decoder_contract": {
+      "profile": "hourly",
+      "reviewed_profile": {
+        "schema_version": 1,
+        "scope": "hourly_selected_day_through_next_midnight",
+        "menus": {
+          "HL058": {
+            "dom_fields": [
+              "NAME",
+              "DATA_TIME",
+              "CAP",
+              "PRICE"
+            ],
+            "finite_numeric_strings": [
+              "CAP",
+              "PRICE"
+            ]
+          }
+        }
+      }
+    },
+    "request_identity_sha256": "0bab0a3c53b35f8453459c420adcb5c6167cb80b0924d1a45ff2dcffc527ccaa",
+    "request_shape_refs": [
+      "HL058-OP01",
+      "HL058-OP02",
+      "HL058-OP03"
+    ],
+    "backfill_window": [
+      "2026-01-01",
+      "2026-11-23"
+    ],
+    "period_start_basis": "requested_backfill_start_only",
+    "reviewed_scope_count": null,
+    "loaded_option_product_scenario": 1,
+    "primary_actions_one_condition": 327,
+    "runtime_binding_pending": true,
+    "open_evidence": [
+      "formal_sample_attempt",
+      "runtime_navigation_and_response_binding",
+      "wire_date_format_not_retained",
+      "business_period_start",
+      "router_document_path_and_selected_tab_runtime_check"
+    ],
+    "originals": [
+      {
+        "sha256": "b5957e7e4325f222b145fba9523bea61fca28d0fefdeaea64752fc810d3215f4",
+        "receipt_sha256": "4eeaeda2a51beaf72d6a14f0504fa542eaec7a54f440d3b324ac69345631e724",
+        "survey_attempt": "resume-numeric-b03b-HL058-q01",
+        "expected_rows": 24,
+        "image_sha256": "e6f3a5e405b48be3137e052dd4188a1be4d1713466b24670cb2d93ff7f8f7b4d",
+        "selected_period": "2026-11-19",
+        "historical_book_page": 47
+      }
+    ],
+    "menu_path": [
+      "省内现货披露",
+      "现货处_调频辅助服务申报总电量及平均价格"
+    ],
+    "menu_identity_sha256": "2494851b9d32fbfe27864ab83125864481fffc03403b30f0ec2d225fb0dcaf4f",
+    "binding_evidence": {
+      "structure_receipt": "query-attempts/resume-numeric-b03b-HL058-q01.json",
+      "structure_receipt_sha256": "4eeaeda2a51beaf72d6a14f0504fa542eaec7a54f440d3b324ac69345631e724",
+      "navigation": "portal_menu_and_visible_iframe",
+      "route_source": "HL-1-goal-normalized-menu-tree-01-packet.json@0d7580e73b760ab0a2ac654fc2d921be17bb35baad82396ac894f0d422293703",
+      "query_fields": {
+        "date": "string"
+      },
+      "date_fields": [
+        "date"
+      ],
+      "form_date_format": "YYYY-MM-DD",
+      "rebound_empty_response_endpoint_from_query_window": false,
+      "wire_date_format_status": "待线上确认",
+      "pager_choices": [],
+      "page_size_basis": "unpaginated_flat_response_no_native_pager",
+      "historical_pager_size": null,
+      "historical_response_page_size": null,
+      "scope_controls": [],
+      "row_field_sets": [
+        [
+          "CAP",
+          "DATA_TIME",
+          "NAME",
+          "PRICE"
+        ]
+      ],
+      "same_endpoint_schema_donors": [],
+      "date_label_basis": "controls_after.label can be a form label, ARIA label or placeholder"
+    },
+    "empty_response_policy": "continue"
+  },
+  "history": [
+    {
+      "at": "2026-11-23",
+      "action": "candidate_created",
+      "original_sha256": "b5957e7e4325f222b145fba9523bea61fca28d0fefdeaea64752fc810d3215f4",
+      "screenshot_sha256": "e6f3a5e405b48be3137e052dd4188a1be4d1713466b24670cb2d93ff7f8f7b4d",
+      "replay": {
+        "attachment_references": 0,
+        "business_total_and_units_verified": false,
+        "first_and_last_match_original": true,
+        "native_comparison": "all_rows_match_bound_native_table",
+        "numeric_source_values_preserved": true,
+        "original_sha256": "b5957e7e4325f222b145fba9523bea61fca28d0fefdeaea64752fc810d3215f4",
+        "private_replay_sha256": "f14cb74a1b036bc1794a9807c917f85099657359036348206bbf5205e65a6f77",
+        "screenshot_count": 2,
+        "source_bytes": 2513,
+        "source_rows": 24,
+        "source_value_counts": {
+          "negative": 0,
+          "null": 0,
+          "zero": 0
+        },
+        "status": "parsed"
+      },
+      "formal_attempt": null
+    },
+    {
+      "at": "2026-11-23",
+      "action": "offline_native_binding_replayed",
+      "receipt_sha256": "4eeaeda2a51beaf72d6a14f0504fa542eaec7a54f440d3b324ac69345631e724",
+      "original_sha256": "b5957e7e4325f222b145fba9523bea61fca28d0fefdeaea64752fc810d3215f4",
+      "screenshot_sha256": "e6f3a5e405b48be3137e052dd4188a1be4d1713466b24670cb2d93ff7f8f7b4d",
+      "rows": 24,
+      "screenshot_count": 2,
+      "comparison": "all_rows_match_bound_native_table",
+      "historical_native_page_size": null,
+      "historical_response_page_size": null,
+      "candidate_page_size": null,
+      "page_size_basis": "unpaginated_flat_response_no_native_pager",
+      "same_endpoint_schema_donors": [],
+      "reviewed_row_field_set_count": 1,
+      "formal_attempt": null
+    },
+    {
+      "at": "2026-11-24",
+      "action": "offline_date_control_matching_aligned",
+      "note": "按侦察记录的顺序识别日期控件标签，统一空白匹配。保留原请求字段和候选格式，线上日期格式待确认。"
+    },
+    {
+      "at": "2026-11-24T23:54:44+08:00",
+      "event": "enabled",
+      "force_reason": "试运行后全部上线 (Recommended)"
+    }
+  ]
+}

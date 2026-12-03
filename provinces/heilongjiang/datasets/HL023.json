@@ -1,0 +1,186 @@
+{
+  "id": "HL023",
+  "name": "价格限值",
+  "status": "enabled",
+  "period": {
+    "kind": "snapshot"
+  },
+  "request": {
+    "transport": "component",
+    "method": "POST",
+    "frame": "/pxf-dif-settlement-outnetpub/#/pxf-dif-settlement-outnetpub/pdblj/report/PdbljReport024",
+    "path": "/px-dif-settlement-infpubquery/pdbljReportController/pdbljReport024",
+    "existing_frame_only": true,
+    "component": "*",
+    "match": {
+      "__pmosHeilongjiangDataset": "HL023"
+    },
+    "call": "__pmosHeilongjiangQuery",
+    "prepare": [
+      {
+        "script": "heilongjiang_bind_query",
+        "args": {
+          "dataset": "HL023",
+          "title": "价格限值",
+          "component": null,
+          "documentPath": "/pxf-dif-settlement-outnetpub/",
+          "route": "/pxf-dif-settlement-outnetpub/pdblj/report/PdbljReport024",
+          "menuIdentitySha256": "46103a860700dc89898e6e71108d0f939833e9968a84ae0720c18329302feaf7",
+          "periodKind": "snapshot",
+          "preparePeriod": null,
+          "preparePageSize": null,
+          "dateLabels": [],
+          "queryText": "查 询",
+          "wirePageFields": null
+        }
+      }
+    ],
+    "args": [
+      null,
+      1,
+      null
+    ]
+  },
+  "response": {
+    "kind": "json"
+  },
+  "source": {
+    "schema": "heilongjiang-dataset-source/1",
+    "batch": "HL2-B18",
+    "inventory_id": "HL023",
+    "inventory_coverage": "bound_nonempty",
+    "alias_of": null,
+    "parser": "pmos.adapters.heilongjiang.decode_candidate",
+    "decoder_contract": {
+      "profile": "flat",
+      "field_sets": [
+        [
+          "BUSINESS_TIME",
+          "CASE_TYPE",
+          "ID",
+          "PARAM_NAME",
+          "VALUE"
+        ]
+      ],
+      "finite_numeric_fields": [
+        "VALUE"
+      ]
+    },
+    "request_identity_sha256": "43d5f7ab63c5b70ee4fc2a7507af3e3ab2405213efb806883add45f11c1bd8f6",
+    "request_shape_refs": [
+      "HL023-OP01",
+      "HL023-OP02",
+      "HL023-OP03",
+      "HL023-OP04",
+      "HL023-OP05",
+      "HL023-OP06"
+    ],
+    "backfill_window": [
+      "2026-01-01",
+      "2026-11-23"
+    ],
+    "period_start_basis": "not_dated",
+    "reviewed_scope_count": null,
+    "loaded_option_product_scenario": 1,
+    "primary_actions_one_condition": 1,
+    "runtime_binding_pending": true,
+    "open_evidence": [
+      "formal_sample_attempt",
+      "runtime_navigation_and_response_binding",
+      "router_document_path_and_selected_tab_runtime_check",
+      "snapshot_native_hidden_date_semantics"
+    ],
+    "originals": [
+      {
+        "sha256": "312b1d0ba8cb6e97b69fbab0e57ce2094c76fe6b510c4f287506b9e697f0cc15",
+        "receipt_sha256": "e14263fe82a83b38db1f0d6ed73e34fa42129130e3a72ab83b4208deb92c07a1",
+        "survey_attempt": "resume-HL023-data-01",
+        "expected_rows": 20,
+        "image_sha256": "83320636ea9e151780fdf2ae10708bba5ff3665a7db716ad2dd1c31f1752f191",
+        "historical_book_page": 20
+      }
+    ],
+    "menu_path": [
+      "省内现货披露",
+      "价格限值"
+    ],
+    "menu_identity_sha256": "46103a860700dc89898e6e71108d0f939833e9968a84ae0720c18329302feaf7",
+    "binding_evidence": {
+      "structure_receipt": "query-attempts/resume-HL023-data-01.json",
+      "structure_receipt_sha256": "e14263fe82a83b38db1f0d6ed73e34fa42129130e3a72ab83b4208deb92c07a1",
+      "navigation": "portal_menu_and_visible_iframe",
+      "route_source": "HL-1-goal-normalized-menu-tree-01-packet.json@0d7580e73b760ab0a2ac654fc2d921be17bb35baad82396ac894f0d422293703",
+      "query_fields": {
+        "date": "string"
+      },
+      "date_fields": [],
+      "form_date_format": null,
+      "rebound_empty_response_endpoint_from_query_window": false,
+      "wire_date_format_status": "not_period_bound",
+      "pager_choices": [],
+      "page_size_basis": "unpaginated_flat_response_no_native_pager",
+      "historical_pager_size": null,
+      "historical_response_page_size": null,
+      "scope_controls": [],
+      "row_field_sets": [
+        [
+          "BUSINESS_TIME",
+          "CASE_TYPE",
+          "ID",
+          "PARAM_NAME",
+          "VALUE"
+        ]
+      ],
+      "same_endpoint_schema_donors": []
+    }
+  },
+  "history": [
+    {
+      "at": "2026-11-23",
+      "action": "candidate_created",
+      "original_sha256": "312b1d0ba8cb6e97b69fbab0e57ce2094c76fe6b510c4f287506b9e697f0cc15",
+      "screenshot_sha256": "83320636ea9e151780fdf2ae10708bba5ff3665a7db716ad2dd1c31f1752f191",
+      "replay": {
+        "attachment_references": 0,
+        "business_total_and_units_verified": false,
+        "first_and_last_match_original": true,
+        "native_comparison": "all_rows_match_bound_native_table",
+        "numeric_source_values_preserved": true,
+        "original_sha256": "312b1d0ba8cb6e97b69fbab0e57ce2094c76fe6b510c4f287506b9e697f0cc15",
+        "private_replay_sha256": "8d5cb31b267308e503c548f2598781e673dec56c11a4e072459d52de59689efe",
+        "screenshot_count": 2,
+        "source_bytes": 2373,
+        "source_rows": 20,
+        "source_value_counts": {
+          "negative": 0,
+          "null": 0,
+          "zero": 8
+        },
+        "status": "parsed"
+      },
+      "formal_attempt": null
+    },
+    {
+      "at": "2026-11-23",
+      "action": "offline_native_binding_replayed",
+      "receipt_sha256": "e14263fe82a83b38db1f0d6ed73e34fa42129130e3a72ab83b4208deb92c07a1",
+      "original_sha256": "312b1d0ba8cb6e97b69fbab0e57ce2094c76fe6b510c4f287506b9e697f0cc15",
+      "screenshot_sha256": "83320636ea9e151780fdf2ae10708bba5ff3665a7db716ad2dd1c31f1752f191",
+      "rows": 20,
+      "screenshot_count": 2,
+      "comparison": "all_rows_match_bound_native_table",
+      "historical_native_page_size": null,
+      "historical_response_page_size": null,
+      "candidate_page_size": null,
+      "page_size_basis": "unpaginated_flat_response_no_native_pager",
+      "same_endpoint_schema_donors": [],
+      "reviewed_row_field_set_count": 1,
+      "formal_attempt": null
+    },
+    {
+      "at": "2026-11-24T23:54:44+08:00",
+      "event": "enabled",
+      "force_reason": "试运行后全部上线 (Recommended)"
+    }
+  ]
+}

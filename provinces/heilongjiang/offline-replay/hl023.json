@@ -1,0 +1,7 @@
+{
+  "shape": "records",
+  "rows_path": ["data"],
+  "success_statuses": [0],
+  "field_sets": [["BUSINESS_TIME", "CASE_TYPE", "ID", "PARAM_NAME", "VALUE"]],
+  "finite_numeric_fields": ["VALUE"]
+}

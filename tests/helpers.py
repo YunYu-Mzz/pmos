@@ -5,8 +5,11 @@ import io
 import json
 import tempfile
 import zipfile
+from datetime import datetime
 from pathlib import Path
+from unittest.mock import patch
 
+from pmos.periods import CHINA
 from pmos.province import Province
 from pmos.validate import Response
 
@@ -37,6 +40,16 @@ class Clock:
 
     def advance(self, seconds: float) -> None:
         self.now += seconds
+
+
+def frozen_calendar(day):
+    """Pin the China calendar independently of the clock used for pacing."""
+    class FixedDateTime(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return cls.combine(day, datetime.min.time(), CHINA).astimezone(tz)
+
+    return patch("pmos.periods.datetime", FixedDateTime)
 
 
 class FakeTransport:

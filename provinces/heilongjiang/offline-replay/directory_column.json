@@ -1,0 +1,15 @@
+{
+  "description": "Synthetic shared-directory columns for offline proof tests",
+  "column": "fixture-column-local",
+  "other_column": "fixture-column-neighbor",
+  "configuration": {
+    "status": 0,
+    "data": [{"guid": "fixture-column-neighbor"}, {"guid": "fixture-column-local"}]
+  },
+  "duplicate_configuration": {
+    "status": 0,
+    "data": [{"guid": "fixture-column-local"}, {"guid": "fixture-column-local"}]
+  },
+  "rows": [{"informationId": "fixture-column-local"}, {"informationId": "fixture-column-local"}],
+  "mixed_rows": [{"informationId": "fixture-column-local"}, {"informationId": "fixture-column-neighbor"}]
+}

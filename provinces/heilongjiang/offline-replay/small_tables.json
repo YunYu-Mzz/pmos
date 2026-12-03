@@ -1,0 +1,67 @@
+{
+  "schema_version": 1,
+  "scope": "bound_small_nonempty_table_source_fields_only",
+  "source_evidence_sha256": {
+    "scalar_and_downtime_records": "5fdbb529a73c28e7ebfbeaa54651803a67e2c3e6f6b61c1d081a7626d7559977",
+    "description_condition_and_plan_records": "0ecb4ef82358c89f9501db7c8f97d05c6a534d5d8774d70e1cc5d39cbbf5e8b4"
+  },
+  "profiles": {
+    "offset_intervals": {
+      "row_shape": "nonempty",
+      "source_fields": {"device_name": "text", "v_level": "text", "begin_time": "offset_timestamp", "end_time": "offset_timestamp", "ptype": "text", "update_time": "offset_timestamp"},
+      "sample_dom_projection": [null, "device_name", "v_level", "begin_time", "end_time", "ptype", "update_time"],
+      "sample_dom_generated_ordinal_column": 1
+    },
+    "capacity_statement": {
+      "row_shape": "single",
+      "source_fields": {"DESCTEXT": "text"},
+      "sample_dom_projection": ["DESCTEXT"]
+    },
+    "operating_conditions": {
+      "row_shape": "nonempty",
+      "source_fields": {"plantName": "text", "fgrq": "text", "grcmq": "text", "grzq": "text"},
+      "sample_dom_projection": ["plantName", "fgrq", "grzq", "grcmq"]
+    },
+    "planned_interval": {
+      "row_shape": "nonempty",
+      "source_fields": {"SBMC": "text", "JHKGSJ": "local_minute", "JHWGSJ": "local_minute"},
+      "sample_dom_projection": ["SBMC", "JHKGSJ", "JHWGSJ"],
+      "day_check": "selected_start_day"
+    },
+    "dated_reason": {
+      "row_shape": "single",
+      "source_fields": {"GUID": "text", "BUSINESS_TIME": "compact_date", "APPLY_ID": "text", "ID": "text", "NAME": "text", "REASON": "text"},
+      "sample_dom_projection": ["NAME", "REASON"],
+      "day_check": "business_date_echo",
+      "choice_field": "NAME"
+    },
+    "named_value": {
+      "row_shape": "single",
+      "source_fields": {"NAME": "text", "VALUE": "numeric_text"},
+      "sample_dom_projection": ["NAME", "VALUE"],
+      "choice_field": "NAME"
+    },
+    "same_name_values": {
+      "row_shape": "same_name_values",
+      "source_fields": {"NAME": "text", "VALUE": "numeric_text"},
+      "sample_dom_projection": ["NAME", "VALUE"],
+      "choice_field": "NAME"
+    },
+    "named_value_with_reserve": {
+      "row_shape": "single",
+      "source_fields": {"NAME": "text", "RESERVE1": "numeric_text", "VALUE": "numeric_text"},
+      "sample_dom_projection": ["NAME", "RESERVE1", "VALUE"],
+      "choice_field": "NAME"
+    }
+  },
+  "menus": {
+    "HL019": "offset_intervals",
+    "HL029": "capacity_statement",
+    "HL032": "operating_conditions",
+    "HL033": "planned_interval",
+    "HL034": "dated_reason",
+    "HL053": "named_value",
+    "HL060": "same_name_values",
+    "HL061": "named_value_with_reserve"
+  }
+}

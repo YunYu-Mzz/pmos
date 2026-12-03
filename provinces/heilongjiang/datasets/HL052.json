@@ -1,0 +1,307 @@
+{
+  "id": "HL052",
+  "name": "调度计划处_重要线路与变压器平均潮流",
+  "status": "enabled",
+  "period": {
+    "kind": "day",
+    "start": "2026-01-01",
+    "end": "today",
+    "lag_days": 1
+  },
+  "request": {
+    "transport": "component",
+    "method": "POST",
+    "frame": "/pxf-dif-settlement-outnetpub/#/pxf-dif-settlement-outnetpub/pdblj/report/PdbljReport052",
+    "path": "/px-dif-settlement-infpubquery/pdbljReportController/pdbljReport052",
+    "existing_frame_only": true,
+    "component": "*",
+    "match": {
+      "__pmosHeilongjiangDataset": "HL052"
+    },
+    "call": "__pmosHeilongjiangQuery",
+    "prepare": [
+      {
+        "script": "heilongjiang_bind_query",
+        "args": {
+          "dataset": "HL052",
+          "title": "调度计划处_重要线路与变压器平均潮流",
+          "component": null,
+          "documentPath": "/pxf-dif-settlement-outnetpub/",
+          "route": "/pxf-dif-settlement-outnetpub/pdblj/report/PdbljReport052",
+          "menuIdentitySha256": "41057f0881196ecf2065c4a71ef4ddfa077c5e41369df6e7d60249afa52e23a7",
+          "periodKind": "day",
+          "preparePeriod": "{date}",
+          "preparePageSize": null,
+          "dateLabels": [
+            "选择日期"
+          ],
+          "queryText": "查 询",
+          "dateOptionListPath": "/px-dif-settlement-infpubquery/pdbljReportController/pdbljReport052DataNameList",
+          "dateOptionValueField": "dataName",
+          "wirePageFields": null
+        }
+      }
+    ],
+    "match_request_body": {
+      "date": "{date}"
+    },
+    "args": [
+      "{date}",
+      1,
+      null
+    ]
+  },
+  "response": {
+    "kind": "json"
+  },
+  "source": {
+    "schema": "heilongjiang-dataset-source/1",
+    "batch": "HL2-B03",
+    "inventory_id": "HL052",
+    "inventory_coverage": "bound_nonempty",
+    "alias_of": null,
+    "parser": "pmos.adapters.heilongjiang.decode_candidate",
+    "decoder_contract": {
+      "profile": "quarter_hour",
+      "reviewed_profile": {
+        "schema_version": 1,
+        "scope": "quarter_hour_bound_nonempty_row",
+        "menus": {
+          "HL052": "p_power_text"
+        },
+        "profiles": {
+          "p_power_text": {
+            "field_prefix": "p",
+            "source_value_kind": "numeric_string",
+            "sample_ui_unit": "MW"
+          }
+        }
+      }
+    },
+    "request_identity_sha256": "8f10a3043d2b121c70c9e95a4deee38a7969979d5bf4546c072342f1925be870",
+    "request_shape_refs": [
+      "HL052-OP01",
+      "HL052-OP02",
+      "HL052-OP03",
+      "HL052-OP04"
+    ],
+    "backfill_window": [
+      "2026-01-01",
+      "2026-11-23"
+    ],
+    "period_start_basis": "requested_backfill_start_only",
+    "reviewed_scope_count": null,
+    "loaded_option_product_scenario": 18,
+    "primary_actions_one_condition": 327,
+    "runtime_binding_pending": true,
+    "open_evidence": [
+      "formal_sample_attempt",
+      "runtime_navigation_and_response_binding",
+      "wire_date_format_not_retained",
+      "business_period_start",
+      "runtime_scope_selection_and_private_dictionary",
+      "router_document_path_and_selected_tab_runtime_check"
+    ],
+    "originals": [
+      {
+        "sha256": "3a152b542ed0950be5b4b8a7dfcd43cd9c1709a65c388a69c4f29a472cb737a7",
+        "receipt_sha256": "abc5d8e419c7731a8f985753a4e57fa579aeee0f299db17899b661d7e8072f59",
+        "survey_attempt": "resume-numeric-b03-HL052-q01",
+        "expected_rows": 1,
+        "image_sha256": "0e4158618fe636b9ab086451cfecc73df547e7f0e82a6eb1e915f3f97406015b",
+        "selected_period": "2026-11-19",
+        "historical_book_page": 41
+      }
+    ],
+    "menu_path": [
+      "省内现货披露",
+      "调度计划处_重要线路与变压器平均潮流"
+    ],
+    "menu_identity_sha256": "41057f0881196ecf2065c4a71ef4ddfa077c5e41369df6e7d60249afa52e23a7",
+    "binding_evidence": {
+      "structure_receipt": "query-attempts/resume-numeric-b03-HL052-q01.json",
+      "structure_receipt_sha256": "abc5d8e419c7731a8f985753a4e57fa579aeee0f299db17899b661d7e8072f59",
+      "navigation": "portal_menu_and_visible_iframe",
+      "route_source": "HL-1-goal-normalized-menu-tree-01-packet.json@0d7580e73b760ab0a2ac654fc2d921be17bb35baad82396ac894f0d422293703",
+      "query_fields": {
+        "date": "string",
+        "dataName": "string"
+      },
+      "date_fields": [
+        "date"
+      ],
+      "form_date_format": "YYYY-MM-DD",
+      "rebound_empty_response_endpoint_from_query_window": false,
+      "wire_date_format_status": "待线上确认",
+      "pager_choices": [],
+      "page_size_basis": "unpaginated_flat_response_no_native_pager",
+      "historical_pager_size": null,
+      "historical_response_page_size": null,
+      "scope_controls": [
+        {
+          "label": "",
+          "type": "ElSelect",
+          "dictionary_sha256": "0947ab86628dc11899e2eb406cbfdc65ee573b91e75e02d2459a40957b5b1f55",
+          "observed_selection": "site_value"
+        }
+      ],
+      "row_field_sets": [
+        [
+          "p0015",
+          "p0030",
+          "p0045",
+          "p0100",
+          "p0115",
+          "p0130",
+          "p0145",
+          "p0200",
+          "p0215",
+          "p0230",
+          "p0245",
+          "p0300",
+          "p0315",
+          "p0330",
+          "p0345",
+          "p0400",
+          "p0415",
+          "p0430",
+          "p0445",
+          "p0500",
+          "p0515",
+          "p0530",
+          "p0545",
+          "p0600",
+          "p0615",
+          "p0630",
+          "p0645",
+          "p0700",
+          "p0715",
+          "p0730",
+          "p0745",
+          "p0800",
+          "p0815",
+          "p0830",
+          "p0845",
+          "p0900",
+          "p0915",
+          "p0930",
+          "p0945",
+          "p1000",
+          "p1015",
+          "p1030",
+          "p1045",
+          "p1100",
+          "p1115",
+          "p1130",
+          "p1145",
+          "p1200",
+          "p1215",
+          "p1230",
+          "p1245",
+          "p1300",
+          "p1315",
+          "p1330",
+          "p1345",
+          "p1400",
+          "p1415",
+          "p1430",
+          "p1445",
+          "p1500",
+          "p1515",
+          "p1530",
+          "p1545",
+          "p1600",
+          "p1615",
+          "p1630",
+          "p1645",
+          "p1700",
+          "p1715",
+          "p1730",
+          "p1745",
+          "p1800",
+          "p1815",
+          "p1830",
+          "p1845",
+          "p1900",
+          "p1915",
+          "p1930",
+          "p1945",
+          "p2000",
+          "p2015",
+          "p2030",
+          "p2045",
+          "p2100",
+          "p2115",
+          "p2130",
+          "p2145",
+          "p2200",
+          "p2215",
+          "p2230",
+          "p2245",
+          "p2300",
+          "p2315",
+          "p2330",
+          "p2345",
+          "p2400"
+        ]
+      ],
+      "same_endpoint_schema_donors": [],
+      "date_label_basis": "controls_after.label can be a form label, ARIA label or placeholder"
+    },
+    "empty_response_policy": "continue"
+  },
+  "history": [
+    {
+      "at": "2026-11-23",
+      "action": "candidate_created",
+      "original_sha256": "3a152b542ed0950be5b4b8a7dfcd43cd9c1709a65c388a69c4f29a472cb737a7",
+      "screenshot_sha256": "0e4158618fe636b9ab086451cfecc73df547e7f0e82a6eb1e915f3f97406015b",
+      "replay": {
+        "attachment_references": 0,
+        "business_total_and_units_verified": false,
+        "first_and_last_match_original": true,
+        "native_comparison": "all_rows_match_bound_native_table",
+        "numeric_source_values_preserved": true,
+        "original_sha256": "3a152b542ed0950be5b4b8a7dfcd43cd9c1709a65c388a69c4f29a472cb737a7",
+        "private_replay_sha256": "67ac17d438f3b5f8c5127a31ad20df937fa96c165dc66713fbc5592f1cc52fee",
+        "screenshot_count": 2,
+        "source_bytes": 1920,
+        "source_rows": 1,
+        "source_value_counts": {
+          "negative": 21,
+          "null": 0,
+          "zero": 0
+        },
+        "status": "parsed"
+      },
+      "formal_attempt": null
+    },
+    {
+      "at": "2026-11-23",
+      "action": "offline_native_binding_replayed",
+      "receipt_sha256": "abc5d8e419c7731a8f985753a4e57fa579aeee0f299db17899b661d7e8072f59",
+      "original_sha256": "3a152b542ed0950be5b4b8a7dfcd43cd9c1709a65c388a69c4f29a472cb737a7",
+      "screenshot_sha256": "0e4158618fe636b9ab086451cfecc73df547e7f0e82a6eb1e915f3f97406015b",
+      "rows": 1,
+      "screenshot_count": 2,
+      "comparison": "all_rows_match_bound_native_table",
+      "historical_native_page_size": null,
+      "historical_response_page_size": null,
+      "candidate_page_size": null,
+      "page_size_basis": "unpaginated_flat_response_no_native_pager",
+      "same_endpoint_schema_donors": [],
+      "reviewed_row_field_set_count": 1,
+      "formal_attempt": null
+    },
+    {
+      "at": "2026-11-24",
+      "action": "offline_date_control_matching_aligned",
+      "note": "按侦察记录的顺序识别日期控件标签，统一空白匹配。保留原请求字段和候选格式，线上日期格式待确认。"
+    },
+    {
+      "at": "2026-11-24T23:54:44+08:00",
+      "event": "enabled",
+      "force_reason": "试运行后全部上线 (Recommended)"
+    }
+  ]
+}

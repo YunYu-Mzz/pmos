@@ -7,9 +7,10 @@ Only a response that passes all checks may be archived and confirmed.
 from __future__ import annotations
 
 import json
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 from . import platform
+from .contracts import ParsedDirectoryEmpty, VerifiedEmptyPlaceholder
 from .excel import ContainerError, check_document, check_xls, check_xlsx
 from .faults import Fault
 
@@ -40,6 +41,21 @@ class Outcome:
     extension: str       # archive extension
     business_status: str | None = None
     detail: dict | None = None
+
+
+def decoded_outcome(response: Response, outcome: Outcome, parsed: object) -> Outcome:
+    # A decoder's ordinary zero rows do not override the wire verdict.
+    if isinstance(parsed, ParsedDirectoryEmpty):
+        if (response.status != 200 or response.parts or (outcome.extension, outcome.business_status) != (".json", "0")
+                or parsed.empty is not True or parsed.rows):
+            raise Fault("directory_empty_response_unverified", "site_data", http_status=response.status)
+        return replace(outcome, result="empty")
+    if not isinstance(parsed, VerifiedEmptyPlaceholder):
+        return outcome
+    if (response.status != 200 or response.parts or (outcome.extension, outcome.business_status) != (".json", "0")
+            or parsed.empty is not True or parsed.rows or parsed.pagination is not None):
+        raise Fault("placeholder_empty_response_unverified", "site_data", http_status=response.status)
+    return replace(outcome, result="empty")
 
 
 def _json(response: Response) -> object | None:

@@ -1,0 +1,305 @@
+{
+  "id": "HL062",
+  "name": "日前出清母线节点电价",
+  "status": "enabled",
+  "period": {
+    "kind": "day",
+    "start": "2026-01-01",
+    "end": "today",
+    "lag_days": 1
+  },
+  "request": {
+    "transport": "component",
+    "method": "POST",
+    "frame": "/pxf-dif-settlement-outnetpub/#/pxf-dif-settlement-outnetpub/pdblj/report/PdbljReport062",
+    "path": "/px-dif-settlement-infpubquery/pdbljReportController/pdbljReport062",
+    "existing_frame_only": true,
+    "component": "*",
+    "match": {
+      "__pmosHeilongjiangDataset": "HL062"
+    },
+    "call": "__pmosHeilongjiangQuery",
+    "prepare": [
+      {
+        "script": "heilongjiang_bind_query",
+        "args": {
+          "dataset": "HL062",
+          "title": "日前出清母线节点电价",
+          "component": null,
+          "documentPath": "/pxf-dif-settlement-outnetpub/",
+          "route": "/pxf-dif-settlement-outnetpub/pdblj/report/PdbljReport062",
+          "menuIdentitySha256": "5bb555790a4f1380260533df5162191902ec4c5fb56d89a61d1c119870b55905",
+          "periodKind": "day",
+          "preparePeriod": "{date}",
+          "preparePageSize": null,
+          "dateLabels": [
+            "选择日期"
+          ],
+          "queryText": "查 询",
+          "wirePageFields": null
+        }
+      }
+    ],
+    "match_request_body": {
+      "date": "{date}"
+    },
+    "args": [
+      "{date}",
+      1,
+      null
+    ]
+  },
+  "response": {
+    "kind": "json"
+  },
+  "source": {
+    "schema": "heilongjiang-dataset-source/1",
+    "batch": "HL2-B03",
+    "inventory_id": "HL062",
+    "inventory_coverage": "bound_nonempty",
+    "alias_of": null,
+    "parser": "pmos.adapters.heilongjiang.decode_candidate",
+    "decoder_contract": {
+      "profile": "quarter_hour",
+      "reviewed_profile": {
+        "schema_version": 1,
+        "scope": "quarter_hour_bound_nonempty_row",
+        "menus": {
+          "HL062": "v_price_text"
+        },
+        "profiles": {
+          "v_price_text": {
+            "field_prefix": "v",
+            "source_value_kind": "numeric_string",
+            "sample_ui_unit": "元/MWh"
+          }
+        }
+      }
+    },
+    "request_identity_sha256": "f35a3ac07cbc5444e8611ce8fe47b5e4e6270bd4280cbefd3dc554322ada7fe5",
+    "request_shape_refs": [
+      "HL062-OP01",
+      "HL062-OP02",
+      "HL062-OP03",
+      "HL062-OP04"
+    ],
+    "backfill_window": [
+      "2026-01-01",
+      "2026-11-23"
+    ],
+    "period_start_basis": "requested_backfill_start_only",
+    "reviewed_scope_count": null,
+    "loaded_option_product_scenario": 705,
+    "primary_actions_one_condition": 327,
+    "runtime_binding_pending": true,
+    "open_evidence": [
+      "formal_sample_attempt",
+      "runtime_navigation_and_response_binding",
+      "wire_date_format_not_retained",
+      "business_period_start",
+      "runtime_scope_selection_and_private_dictionary",
+      "router_document_path_and_selected_tab_runtime_check"
+    ],
+    "originals": [
+      {
+        "sha256": "8fed60bfbc747a9e35b2d5a259c9ee5921578040d06e60a16b12c45c1f2a844f",
+        "receipt_sha256": "92aa535311ba680cb9aed8e8e68c6b74a590be17635c75962b93c78ea6f8eb7d",
+        "survey_attempt": "resume-numeric-b03b-HL062-q01",
+        "expected_rows": 1,
+        "image_sha256": "ab0e5fa15d36bfd29615008426d974e35a59f0527edfe6fce76166e767d5dfd5",
+        "selected_period": "2026-11-19",
+        "historical_book_page": 51
+      }
+    ],
+    "menu_path": [
+      "省内现货披露",
+      "日前出清母线节点电价"
+    ],
+    "menu_identity_sha256": "5bb555790a4f1380260533df5162191902ec4c5fb56d89a61d1c119870b55905",
+    "binding_evidence": {
+      "structure_receipt": "query-attempts/resume-numeric-b03b-HL062-q01.json",
+      "structure_receipt_sha256": "92aa535311ba680cb9aed8e8e68c6b74a590be17635c75962b93c78ea6f8eb7d",
+      "navigation": "portal_menu_and_visible_iframe",
+      "route_source": "HL-1-goal-normalized-menu-tree-01-packet.json@0d7580e73b760ab0a2ac654fc2d921be17bb35baad82396ac894f0d422293703",
+      "query_fields": {
+        "date": "string",
+        "name": "string"
+      },
+      "date_fields": [
+        "date"
+      ],
+      "form_date_format": "YYYY-MM-DD",
+      "rebound_empty_response_endpoint_from_query_window": false,
+      "wire_date_format_status": "待线上确认",
+      "pager_choices": [],
+      "page_size_basis": "unpaginated_flat_response_no_native_pager",
+      "historical_pager_size": null,
+      "historical_response_page_size": null,
+      "scope_controls": [
+        {
+          "label": "",
+          "type": "ElSelect",
+          "dictionary_sha256": "8d3a22b330a2806b473522323f237cc4e21e62dbe71da701557920ba8ed28023",
+          "observed_selection": "site_value"
+        }
+      ],
+      "row_field_sets": [
+        [
+          "v0015",
+          "v0030",
+          "v0045",
+          "v0100",
+          "v0115",
+          "v0130",
+          "v0145",
+          "v0200",
+          "v0215",
+          "v0230",
+          "v0245",
+          "v0300",
+          "v0315",
+          "v0330",
+          "v0345",
+          "v0400",
+          "v0415",
+          "v0430",
+          "v0445",
+          "v0500",
+          "v0515",
+          "v0530",
+          "v0545",
+          "v0600",
+          "v0615",
+          "v0630",
+          "v0645",
+          "v0700",
+          "v0715",
+          "v0730",
+          "v0745",
+          "v0800",
+          "v0815",
+          "v0830",
+          "v0845",
+          "v0900",
+          "v0915",
+          "v0930",
+          "v0945",
+          "v1000",
+          "v1015",
+          "v1030",
+          "v1045",
+          "v1100",
+          "v1115",
+          "v1130",
+          "v1145",
+          "v1200",
+          "v1215",
+          "v1230",
+          "v1245",
+          "v1300",
+          "v1315",
+          "v1330",
+          "v1345",
+          "v1400",
+          "v1415",
+          "v1430",
+          "v1445",
+          "v1500",
+          "v1515",
+          "v1530",
+          "v1545",
+          "v1600",
+          "v1615",
+          "v1630",
+          "v1645",
+          "v1700",
+          "v1715",
+          "v1730",
+          "v1745",
+          "v1800",
+          "v1815",
+          "v1830",
+          "v1845",
+          "v1900",
+          "v1915",
+          "v1930",
+          "v1945",
+          "v2000",
+          "v2015",
+          "v2030",
+          "v2045",
+          "v2100",
+          "v2115",
+          "v2130",
+          "v2145",
+          "v2200",
+          "v2215",
+          "v2230",
+          "v2245",
+          "v2300",
+          "v2315",
+          "v2330",
+          "v2345",
+          "v2400"
+        ]
+      ],
+      "same_endpoint_schema_donors": [],
+      "date_label_basis": "controls_after.label can be a form label, ARIA label or placeholder"
+    },
+    "empty_response_policy": "continue"
+  },
+  "history": [
+    {
+      "at": "2026-11-23",
+      "action": "candidate_created",
+      "original_sha256": "8fed60bfbc747a9e35b2d5a259c9ee5921578040d06e60a16b12c45c1f2a844f",
+      "screenshot_sha256": "ab0e5fa15d36bfd29615008426d974e35a59f0527edfe6fce76166e767d5dfd5",
+      "replay": {
+        "attachment_references": 0,
+        "business_total_and_units_verified": false,
+        "first_and_last_match_original": true,
+        "native_comparison": "all_rows_match_bound_native_table",
+        "numeric_source_values_preserved": true,
+        "original_sha256": "8fed60bfbc747a9e35b2d5a259c9ee5921578040d06e60a16b12c45c1f2a844f",
+        "private_replay_sha256": "643457b964b5d0d52483e0391d80e8cd122f8374384459ed876eba06db7c754f",
+        "screenshot_count": 2,
+        "source_bytes": 1195,
+        "source_rows": 1,
+        "source_value_counts": {
+          "negative": 0,
+          "null": 0,
+          "zero": 96
+        },
+        "status": "parsed"
+      },
+      "formal_attempt": null
+    },
+    {
+      "at": "2026-11-23",
+      "action": "offline_native_binding_replayed",
+      "receipt_sha256": "92aa535311ba680cb9aed8e8e68c6b74a590be17635c75962b93c78ea6f8eb7d",
+      "original_sha256": "8fed60bfbc747a9e35b2d5a259c9ee5921578040d06e60a16b12c45c1f2a844f",
+      "screenshot_sha256": "ab0e5fa15d36bfd29615008426d974e35a59f0527edfe6fce76166e767d5dfd5",
+      "rows": 1,
+      "screenshot_count": 2,
+      "comparison": "all_rows_match_bound_native_table",
+      "historical_native_page_size": null,
+      "historical_response_page_size": null,
+      "candidate_page_size": null,
+      "page_size_basis": "unpaginated_flat_response_no_native_pager",
+      "same_endpoint_schema_donors": [],
+      "reviewed_row_field_set_count": 1,
+      "formal_attempt": null
+    },
+    {
+      "at": "2026-11-24",
+      "action": "offline_date_control_matching_aligned",
+      "note": "按侦察记录的顺序识别日期控件标签，统一空白匹配。保留原请求字段和候选格式，线上日期格式待确认。"
+    },
+    {
+      "at": "2026-11-24T23:54:44+08:00",
+      "event": "enabled",
+      "force_reason": "试运行后全部上线 (Recommended)"
+    }
+  ]
+}

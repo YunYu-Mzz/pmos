@@ -1,0 +1,232 @@
+{
+  "id": "HL016",
+  "name": "人工干预日志",
+  "status": "enabled",
+  "period": {
+    "kind": "day",
+    "start": "2026-01-01",
+    "end": "today",
+    "lag_days": 1
+  },
+  "request": {
+    "transport": "component",
+    "method": "POST",
+    "frame": "/pxf-dif-settlement-outnetpub/#/pxf-dif-settlement-outnetpub/pdblj/report/PdbljReport017",
+    "path": "/px-dif-settlement-infpubquery/pdbljReportController/pdbljReport017",
+    "existing_frame_only": true,
+    "component": "*",
+    "match": {
+      "__pmosHeilongjiangDataset": "HL016"
+    },
+    "call": "__pmosHeilongjiangQuery",
+    "prepare": [
+      {
+        "script": "heilongjiang_bind_query",
+        "args": {
+          "dataset": "HL016",
+          "title": "人工干预日志",
+          "component": null,
+          "documentPath": "/pxf-dif-settlement-outnetpub/",
+          "route": "/pxf-dif-settlement-outnetpub/pdblj/report/PdbljReport017",
+          "menuIdentitySha256": "b33446947986db3078335ed134b5b81ab75d91fb0811ed3322bdf4bbc8ecba5c",
+          "periodKind": "day",
+          "preparePeriod": "{date}",
+          "preparePageSize": null,
+          "dateLabels": [
+            "选择日期"
+          ],
+          "queryText": "查 询",
+          "wirePageFields": null
+        }
+      }
+    ],
+    "match_request_body": {
+      "date": "{date}"
+    },
+    "args": [
+      "{date}",
+      1,
+      null
+    ]
+  },
+  "response": {
+    "kind": "json"
+  },
+  "source": {
+    "schema": "heilongjiang-dataset-source/1",
+    "batch": "HL2-B08",
+    "inventory_id": "HL016",
+    "inventory_coverage": "bound_empty_at_query",
+    "alias_of": null,
+    "parser": "pmos.adapters.heilongjiang.decode_candidate",
+    "decoder_contract": {
+      "profile": "flat",
+      "field_sets": [
+        [
+          "caption",
+          "intervention_type",
+          "intervention_reason",
+          "start_time",
+          "end_time"
+        ]
+      ],
+      "string_fields": [
+        "caption",
+        "intervention_type",
+        "intervention_reason",
+        "start_time",
+        "end_time"
+      ]
+    },
+    "request_identity_sha256": "6f093bdbe5e0c874ead6c643f564d28f4dd0b15d05e4e46579471eb79faffb71",
+    "request_shape_refs": [
+      "HL016-OP01",
+      "HL016-OP02",
+      "HL016-OP03"
+    ],
+    "backfill_window": [
+      "2026-01-01",
+      "2026-11-23"
+    ],
+    "period_start_basis": "requested_backfill_start_only",
+    "reviewed_scope_count": null,
+    "loaded_option_product_scenario": 1,
+    "primary_actions_one_condition": 327,
+    "runtime_binding_pending": true,
+    "open_evidence": [
+      "formal_sample_attempt",
+      "runtime_navigation_and_response_binding",
+      "wire_date_format_not_retained",
+      "business_period_start",
+      "router_document_path_and_selected_tab_runtime_check"
+    ],
+    "originals": [
+      {
+        "sha256": "ea24e6b71120c0e66f25bd3bd6645a3383ed089a8a198e26a8d4d99517ab0755",
+        "receipt_sha256": "eda6f9217d5381d6d43a08dfc70182c0aa81572a368beaba939d047c1bcbb852",
+        "survey_attempt": "resume-numeric-b01-HL016-q01",
+        "expected_rows": 0,
+        "image_sha256": "cd208d8f2d6a3c4477638badac9cf3d552161493e6f74f279dcd780e1591772d",
+        "selected_period": "2026-11-20",
+        "historical_book_page": 13
+      }
+    ],
+    "menu_path": [
+      "省内现货披露",
+      "人工干预日志"
+    ],
+    "menu_identity_sha256": "b33446947986db3078335ed134b5b81ab75d91fb0811ed3322bdf4bbc8ecba5c",
+    "binding_evidence": {
+      "structure_receipt": "query-attempts/resume-numeric-b01-HL016-q01.json",
+      "structure_receipt_sha256": "eda6f9217d5381d6d43a08dfc70182c0aa81572a368beaba939d047c1bcbb852",
+      "navigation": "portal_menu_and_visible_iframe",
+      "route_source": "HL-1-goal-normalized-menu-tree-01-packet.json@0d7580e73b760ab0a2ac654fc2d921be17bb35baad82396ac894f0d422293703",
+      "query_fields": {
+        "date": "string"
+      },
+      "date_fields": [
+        "date"
+      ],
+      "form_date_format": "YYYY-MM-DD",
+      "rebound_empty_response_endpoint_from_query_window": false,
+      "wire_date_format_status": "待线上确认",
+      "pager_choices": [],
+      "page_size_basis": "unpaginated_flat_response_no_native_pager",
+      "historical_pager_size": null,
+      "historical_response_page_size": null,
+      "scope_controls": [],
+      "row_field_sets": [
+        [
+          "caption",
+          "intervention_type",
+          "intervention_reason",
+          "start_time",
+          "end_time"
+        ]
+      ],
+      "same_endpoint_schema_donors": [],
+      "date_label_basis": "controls_after.label can be a form label, ARIA label or placeholder"
+    },
+    "empty_response_policy": "continue"
+  },
+  "history": [
+    {
+      "at": "2026-11-23",
+      "action": "candidate_created",
+      "original_sha256": "ea24e6b71120c0e66f25bd3bd6645a3383ed089a8a198e26a8d4d99517ab0755",
+      "screenshot_sha256": "cd208d8f2d6a3c4477638badac9cf3d552161493e6f74f279dcd780e1591772d",
+      "replay": {
+        "attachment_references": 0,
+        "business_total_and_units_verified": false,
+        "first_and_last_match_original": true,
+        "native_comparison": "all_rows_match_bound_native_table",
+        "numeric_source_values_preserved": true,
+        "original_sha256": "ea24e6b71120c0e66f25bd3bd6645a3383ed089a8a198e26a8d4d99517ab0755",
+        "private_replay_sha256": "f56e9ce094fec8e1617c5a8cec39c34205f8a7ec5e79b3e8800eaebe6e613b05",
+        "screenshot_count": 2,
+        "source_bytes": 42,
+        "source_rows": 0,
+        "source_value_counts": {
+          "negative": 0,
+          "null": 0,
+          "zero": 0
+        },
+        "status": "parsed"
+      },
+      "formal_attempt": null
+    },
+    {
+      "at": "2026-11-23",
+      "action": "offline_native_binding_replayed",
+      "receipt_sha256": "eda6f9217d5381d6d43a08dfc70182c0aa81572a368beaba939d047c1bcbb852",
+      "original_sha256": "ea24e6b71120c0e66f25bd3bd6645a3383ed089a8a198e26a8d4d99517ab0755",
+      "screenshot_sha256": "cd208d8f2d6a3c4477638badac9cf3d552161493e6f74f279dcd780e1591772d",
+      "rows": 0,
+      "screenshot_count": 2,
+      "comparison": "all_rows_match_bound_native_table",
+      "historical_native_page_size": null,
+      "historical_response_page_size": null,
+      "candidate_page_size": null,
+      "page_size_basis": "unpaginated_flat_response_no_native_pager",
+      "same_endpoint_schema_donors": [],
+      "reviewed_row_field_set_count": 0,
+      "formal_attempt": null
+    },
+    {
+      "at": "2026-11-24",
+      "action": "offline_date_control_matching_aligned",
+      "note": "按侦察记录的顺序识别日期控件标签，统一空白匹配。保留原请求字段和候选格式，线上日期格式待确认。"
+    },
+    {
+      "at": "2026-11-24T23:54:44+08:00",
+      "event": "enabled",
+      "force_reason": "试运行后全部上线 (Recommended)"
+    },
+    {
+      "at": "2026-11-25T05:37:02+08:00",
+      "action": "nonempty_schema_observed_from_quarantine",
+      "attempt": 3418,
+      "selected_period": "2026-11-23",
+      "source_sha256": "119ebd5ade992019ab23d55b30a052e961039fa47c7cb63ba71e3f9daf4122cd",
+      "source_rows": 104,
+      "row_field_sets": [
+        [
+          "caption",
+          "intervention_type",
+          "intervention_reason",
+          "start_time",
+          "end_time"
+        ]
+      ],
+      "field_types": {
+        "caption": "string",
+        "intervention_type": "string",
+        "intervention_reason": "string",
+        "start_time": "string",
+        "end_time": "string"
+      },
+      "values_committed": false,
+      "note": "只登记隔离原件的字段名和类型，等待正式接纳。"
+    }
+  ]
+}

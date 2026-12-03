@@ -1,0 +1,25 @@
+{
+  "id": "heilongjiang",
+  "name": "黑龙江",
+  "origin": "https://pmos.hl.sgcc.com.cn",
+  "note": "用户给的地址，第 1 步登录后核对",
+  "release": {
+    "mode": "production"
+  },
+  "policy": {
+    "response_interval_seconds": 1,
+    "request_timeout_seconds": 180
+  },
+  "browser": {
+    "cdp_url": "http://127.0.0.1:9231",
+    "request_gate": true,
+    "page_url_contains": null,
+    "note": "浏览器和 VNC 由 fleet 起（显示 :4、CDP 9231、VNC 5904，单元 pmos-heilongjiang-browser / pmos-heilongjiang-vnc）；登录由 fleet 负责，现在由用户在 VNC 里手动登录；PMOS 只经 CDP 附加，不启动、不关闭浏览器。"
+  },
+  "network": {
+    "mode": "direct",
+    "note": "用户原话：这个mzz网络可以直接连接三个省份不用配置代理"
+  },
+  "session": {},
+  "notices": {}
+}

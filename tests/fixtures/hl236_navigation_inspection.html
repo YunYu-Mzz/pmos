@@ -1,0 +1,248 @@
+<!doctype html>
+<meta charset="utf-8">
+<link rel="icon" href="data:,">
+<div id="header"></div>
+<div id="aside"></div>
+<main id="report"></main>
+<script>
+const menu = {label: '合成公告', guid: 'fixture-menu'};
+const targetPath = '/px-settlement-infpubquery/ipDisclosureApply/getDataJykstzgk';
+const attachmentPath = '/px-settlement-infpubmeex/fileService/download';
+const historyPath = '/px-settlement-infpubmeex/ipMemberBrowseHistory/addOne';
+const readingPath = '/px-settlement-infpubquery/ipSearchApply/readingAdd';
+const parentAuthPath = '/px-common-authcenter/sso/token';
+const nativeWindowOpen = window.open.bind(window);
+let attachmentClicks = 0;
+let queryClicks = 0;
+document.addEventListener('click', event => {
+  if (event.target.closest('a,.attachment-control')) attachmentClicks++;
+});
+
+const attachmentMethods = {
+  direct(row) {
+    fetch('/fixture-files/direct?fileId=' + row.attachment[0].id).catch(() => {});
+    fetch('/fixture-files/second.pdf').catch(() => {});
+    if (sessionStorage.getItem('fixture_delayed_file')) {
+      setTimeout(() => fetch('/fixture-files/third.pdf').catch(() => {}), 650);
+    }
+    document.querySelectorAll('.attachment-control')[1].click();
+  },
+  address(row) {
+    fetch('/fixture-files/address?fileId=' + row.attachment[0].id).then(r => r.json()).then(answer => {
+      location.assign(answer.data.downloadUrl);
+    }).catch(() => {});
+  },
+  redirect(row) {
+    fetch('/fixture-files/redirect?fileId=' + row.attachment[0].id).catch(() => {});
+  },
+  popup(row) {
+    window.open('/fixture-files/popup/' + row.attachment[0].id + '?secret=fixture-private-value', '_blank', 'noopener');
+  },
+  popupExternal(row) {
+    window.open('http://localhost:' + location.port + '/fixture-files/popup/' + row.attachment[0].id, '_blank', 'noopener');
+  },
+  async handle(row) {
+    const path = '/pxf-settlement-outnetpub/nwBasicInfo';
+    const mode = sessionStorage.getItem('fixture_attachment_mode');
+    const writesMode = sessionStorage.getItem('fixture_preopen_writes');
+    const url = path + '?' + new URLSearchParams({guid: row.guid, file: row.attachment[0].id, mode: writesMode || mode});
+    if (writesMode) {
+      const options = {method:'POST', headers:{'Content-Type':'application/json'},
+        body:JSON.stringify({guid: row.guid, mode: writesMode})};
+      // These decoys include the exact attachment reference. They must not use
+      // either approved write slot or the detail window's business slot.
+      const decoy = {...options, body:JSON.stringify({file: row.attachment[0].id})};
+      if (writesMode === 'success') {
+        for (const wrong of [historyPath + 'Other', historyPath + '/', historyPath.toLowerCase(),
+                             historyPath.replace('addOne','%61ddOne'), historyPath + '?stamp=fixture-private-query'])
+          await fetch(wrong, decoy).catch(() => {});
+        await fetch(readingPath).catch(() => {});
+      }
+      const first = fetch(historyPath, options);
+      if (writesMode === 'success') fetch(historyPath, options).catch(() => {});
+      if (writesMode === 'protected') fetch(readingPath, options).catch(() => {});
+      try {
+        if (!(await first).ok || writesMode === 'firstOnly' || !(await fetch(readingPath, options)).ok) return;
+      } catch { return; }
+      if (writesMode === 'noOpen') return;
+      if (['authSuccess', 'authProtected', 'authUnknown'].includes(writesMode)) {
+        const authOptions = {method:'POST', headers:{'X-Fixture-Auth-Mode': writesMode}};
+        const auth = await fetch(parentAuthPath, authOptions).catch(() => null);
+        if (!auth?.ok) return;
+        await fetch(parentAuthPath, authOptions).catch(() => {});
+        if (writesMode === 'authUnknown')
+          await fetch('/px-common-authcenter/auth/unregistered', authOptions).catch(() => {});
+      }
+    }
+    if (mode === 'popupParentConfig') {
+      const options = {method:'POST', headers:{'Content-Type':'application/json'},
+        body:JSON.stringify({config: 'fixture-private-body', reference: row.attachment[0].id + '-suffix'})};
+      const endpoint = (service, method) => ['', 'px-settlement-infpub' + service, 'fixtureConfig', method].join('/');
+      // Two would-be configuration reads and three paths with dynamic segments.
+      const paths = [
+        endpoint('meex', 'readOptions') + '?stamp=fixture-private-query',
+        endpoint('query', 'getViewSettings'),
+        endpoint('query', row.guid),
+        endpoint('query', 'item0123456789'),
+        endpoint('query', '%66ixtureName'),
+      ];
+      const reads = await Promise.all(paths.map(path => fetch(path, options).catch(() => null)));
+      if (!reads.every(response => response?.ok)) return;
+      await Promise.all(reads.map(response => response.json()));
+    }
+    if (['popupParent', 'popupParentRefused', 'popupParentProtected'].includes(mode)) {
+      const reference = row.attachment[0].id + (mode === 'popupParentRefused' ? '-suffix' : '');
+      try {
+        const response = await fetch('/fixture-files/preopen', {
+          method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({reference, mode}),
+        });
+        if (!response.ok) return;
+        await response.json();
+      } catch { return; }
+    }
+    if (mode === 'popupBlank' || mode === 'popupBlankCross') {
+      const child = window.open('about:blank', '_blank');
+      if (mode === 'popupBlankCross') {
+        child.location = 'http://localhost:' + location.port + url;
+        return;
+      }
+      child.location = url;
+      // Model a listener with a previously captured native function, which
+      // doesn't go through the wrapper. These targets must actually close.
+      nativeWindowOpen(url, '_blank', 'noopener');
+      nativeWindowOpen('http://localhost:' + location.port + url, '_blank');
+      fetch('/px-common-authcenter/auth/v2/information?source=parent', {method:'POST'}).catch(() => {});
+    } else if (mode === 'popupDownload') window.open(url, 'fixtureDetail');
+    else window.open(url, '_blank', 'noopener');
+    window.open(path + '?other=second', '_blank');
+    window.open('http://localhost:' + location.port + path + '?other=cross', '_blank');
+    if (writesMode === 'success') fetch(readingPath, {method:'POST'}).catch(() => {});
+  },
+  blob(row) {
+    fetch('/fixture-files/direct?fileId=' + row.attachment[0].id).then(r => r.blob()).then(body => {
+      const url = URL.createObjectURL(body);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = 'fixture-private-filename.pdf';
+      document.body.append(a);
+      a.click();
+      a.remove();
+      URL.revokeObjectURL(url);
+    });
+  },
+  detail(row) {
+    location.href = '/fixture-files/detail/' + row.attachment[0].id;
+  },
+  detailHash(row) {
+    location.hash = '/fixture-files/detail/' + row.attachment[0].id;
+  },
+};
+
+function renderRows(owner, rows) {
+  const table = document.createElement('div');
+  table.innerHTML = '<div class="el-table__body-wrapper"><table><tbody></tbody></table></div>';
+  const bodyWrapper = table.firstElementChild;
+  const mode = sessionStorage.getItem('fixture_attachment_mode');
+  const vnodes = [];
+  for (const row of rows) {
+    const tr = bodyWrapper.querySelector('tbody').insertRow();
+    tr.className = 'el-table__row';
+    if (mode) {
+      const span = document.createElement('span');
+      span.className = 'attachment-control';
+      span.textContent = '附件';
+      const scope = {row};
+      const minifiedVm = attachmentMethods;
+      const listeners = {
+        direct: function(e) { return minifiedVm.direct(scope.row) },
+        address: function(e) { return minifiedVm.address(scope.row) },
+        redirect: function(e) { return minifiedVm.redirect(scope.row) },
+        popup: function(e) { return minifiedVm.popup(scope.row) },
+        popupExternal: function(e) { return minifiedVm.popupExternal(scope.row) },
+        popupDetail: function(e) { return minifiedVm.handle(scope.row) },
+        popupBlank: function(e) { return minifiedVm.handle(scope.row) },
+        popupBlankCross: function(e) { return minifiedVm.handle(scope.row) },
+        popupDownload: function(e) { return minifiedVm.handle(scope.row) },
+        popupRedirect: function(e) { return minifiedVm.handle(scope.row) },
+        popupParent: function(e) { return minifiedVm.handle(scope.row) },
+        popupParentRefused: function(e) { return minifiedVm.handle(scope.row) },
+        popupParentConfig: function(e) { return minifiedVm.handle(scope.row) },
+        popupParentProtected: function(e) { return minifiedVm.handle(scope.row) },
+        blob: function(e) { return minifiedVm.blob(scope.row) },
+        detail: function(e) { return minifiedVm.detail(scope.row) },
+        detailHash: function(e) { return minifiedVm.detailHash(scope.row) },
+      };
+      span.addEventListener('click', listeners[mode]);
+      vnodes.push({elm: span, context: owner, data: {on: {click: {fns: listeners[mode]}}}});
+      tr.insertCell().append(span);
+      continue;
+    }
+    const anchor = document.createElement('a');
+    anchor.href = `${attachmentPath}?fileId=${row.attachment[0].id}`;
+    anchor.target = '_blank';
+    anchor.textContent = '附件';
+    tr.insertCell().append(anchor);
+  }
+  owner.$el.append(table);
+  owner.$children.push({$options: {name: 'ElTable'}, $el: table, $refs: {bodyWrapper}, store: {states: {data: rows}},
+    _vnode: {children: vnodes}});
+}
+
+document.querySelector('#header').__vue__ = {
+  $options: {name: 'chHeader'},
+  menuBoxObj: {reports: [{label: '合成目录', guid: 'fixture-group', children: [menu]}]},
+};
+document.querySelector('#aside').__vue__ = {
+  $options: {name: 'chAside'},
+  decryData: value => value,
+  handleNodeClick(node) {
+    const report = document.querySelector('#report');
+    report.innerHTML = '<button>查 询</button><div class="el-pagination">1</div><div class="el-loading-mask">载入</div>';
+    const pager = {$options: {name: 'ElPagination'}, $el: report.querySelector('.el-pagination')};
+    const owner = {
+      $options: {name: 'operationOrganizationQuery', methods: attachmentMethods},
+      $el: report,
+      viewId: node.guid,
+      $data: {viewId: node.guid, queryParam: {data: {menuId: 'fixture-column-value'}}},
+      $props: {},
+      $children: [pager],
+    };
+    if (!sessionStorage.getItem('fixture_skip_comment')) {
+      const placeholder = document.createComment('Vue conditional placeholder');
+      report.append(placeholder);
+      owner.$children.push({$options: {name: 'ConditionalChild'}, $el: placeholder});
+    }
+    report.__vue__ = owner;
+    const mask = report.querySelector('.el-loading-mask');
+    // Keep leaf navigation open long enough to observe the first mount.
+    const fetched = [1, 2, 3].map(index => new Promise(resolve => {
+      const image = new Image();
+      image.onload = image.onerror = resolve;
+      image.src = `/leaf-${index}.svg`;
+      report.append(image);
+    }));
+    fetched.push(fetch('/px-common-authcenter/sso/token', {method: 'POST'}));
+    const queryPath = targetPath + (sessionStorage.getItem('fixture_query_url_mismatch') ? '?unexpected=1' : '');
+    const query = () => fetch(queryPath, {method: 'POST', headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify(owner.$data.queryParam)}).then(response => response.json()).then(envelope => {
+        renderRows(owner, envelope.data.list);
+      }).catch(() => {});
+    const nativeQueries = () => {
+      const queries = [query()];
+      if (sessionStorage.getItem('fixture_duplicate_query')) queries.push(query());
+      return queries;
+    };
+    report.querySelector('button').addEventListener('click', () => {
+      queryClicks++;
+      nativeQueries();
+    });
+    if (sessionStorage.getItem('fixture_query_after_leaf')) {
+      // Release the automatic query after the navigator returns the selected frame.
+      document.addEventListener('fixture-ready-to-read', nativeQueries, {once: true});
+    } else if (!sessionStorage.getItem('fixture_manual_query')) {
+      fetched.push(...nativeQueries());
+    }
+    Promise.all([...fetched, new Promise(resolve => setTimeout(resolve, 650))]).then(() => mask.remove());
+  },
+};
+</script>
