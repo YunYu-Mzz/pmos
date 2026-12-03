@@ -5,8 +5,7 @@
   "period": {
     "kind": "day",
     "start": "2026-01-01",
-    "end": "today",
-    "lag_days": 2
+    "end": "today"
   },
   "request": {
     "transport": "component",
@@ -20,10 +19,6 @@
       "tableData": [],
       "queryParam.date": "{date}",
       "queryParam.type": "{scope[type]}"
-    },
-    "site_menu": {
-      "source": "lnsnxh_ssclzjjpjjg",
-      "route": "/pxf-dif-settlement-outnetpub/pdbln/report/PdblnReport013"
     }
   },
   "response": {
@@ -32,9 +27,6 @@
   "scopes": [
     {
       "type": "市场出清结果总加"
-    },
-    {
-      "type": "市场平均价格"
     }
   ],
   "source": {
@@ -59,16 +51,7 @@
         "queryParam.type": "type"
       }
     },
-    "note": "same component call as the legacy advanced/sitewide browser code",
-    "dictionary": {
-      "path": "/px-dif-settlement-infpubquery/pdblnReportController/pdblnReport013TypeList",
-      "call": "queryTypeList",
-      "field": "type",
-      "set": {
-        "queryParam.date": "{date}",
-        "queryParam.type": null
-      }
-    }
+    "note": "same component call as the legacy advanced/sitewide browser code"
   },
   "history": [
     {

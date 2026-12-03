@@ -12,8 +12,7 @@
     "method": "POST",
     "path": "/px-phbsx-retail-shop/infoPub/exportSpotPrice",
     "body": {
-      "beginDate": "{date}",
-      "endDate": "{date}"
+      "infoDate": "{date}"
     },
     "bootstrap": {
       "transport": "component",
@@ -25,8 +24,7 @@
       },
       "set": {
         "queryConfig.data": {
-          "beginDate": "{date}",
-          "endDate": "{date}"
+          "infoDate": "{date}"
         }
       },
       "call": "exportData",
@@ -43,13 +41,27 @@
     "legacy_status": "verified_tencent_current_process_sequential",
     "query_endpoint": "/px-phbsx-retail-shop/infoPub/querySpotPrice",
     "evidence_sha256": "99a621aa223f932ba2eceaae6ebf54efe75d5cc6ce658bb08ab7cc55cf7cb06d",
-    "note": "fetch replays the page's own export template; until the page has shown it, the bootstrap runs the page's own exportData once"
+    "note": "fetch replays the page's own export template; until the page has shown it, the bootstrap runs the page's own exportData once",
+    "query_endpoint_body": {
+      "data": {
+        "infoDate": "{date}"
+      },
+      "pageInfo": {
+        "pageNum": 1,
+        "pageSize": 20
+      }
+    }
   },
   "history": [
     {
       "at": "2026-10-23T12:01:41+08:00",
       "event": "migrated_from_legacy",
       "legacy_status": "verified_tencent_current_process_sequential"
+    },
+    {
+      "at": "2026-12-01T09:55:00+08:00",
+      "event": "export_body_changed",
+      "note": "2.109 披露时间监听：页面“现货出清电价”改成单个日期框，查询 querySpotPrice 发 {data:{infoDate}}，导出 exportSpotPrice 发 {infoDate}（12-01 09:55 在服务器原标签页点页面自己的查询/导出时记下，导出当场拦下未下载）。旧的 {beginDate, endDate} 导出从 11-08 起只回 3660-3663 字节的表头。用户 12-01 原话：“那你没检测到就是你的问题啦你查一下修复一下”。"
     }
   ]
 }

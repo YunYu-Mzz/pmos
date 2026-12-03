@@ -1,16 +1,15 @@
 {
   "id": "pub_jyjgJbxx",
   "name": "交易机构基本信息",
-  "status": "sampled",
+  "status": "candidate",
   "period": {
-    "kind": "snapshot",
-    "daily": true
+    "kind": "snapshot"
   },
   "request": {
     "transport": "component",
     "frame": "/pxf-settlement-outnetpub/",
     "open_url": "/pxf-settlement-outnetpub/#/pxf-settlement-outnetpub/columnHomeLeftMenuNew",
-    "path": "/px-settlement-infpubquery/ipDisclosureApply/getDataJY",
+    "path": "/px-settlement-infpubquery/ipDisclosureApply/getData",
     "method": "POST",
     "prepare": [
       {
@@ -38,7 +37,7 @@
     "call": "queryData",
     "set": {
       "queryParam.data.menuId": "653c08ee-a036-4b55-80d3-f98b2796d788",
-      "tabFlag": true,
+      "tabFlag": false,
       "resultValue": [],
       "total": 0
     },
@@ -149,10 +148,7 @@
     },
     "download_response": {
       "kind": "document"
-    },
-    "business_year": 2026,
-    "undated_by_published": true,
-    "empty_file_settles": true
+    }
   },
   "source": {
     "legacy": "liaoning/state/local_adaptation_20261020/adapters",
@@ -170,21 +166,6 @@
       "at": "2026-10-23T11:50:13+08:00",
       "event": "migrated_from_legacy",
       "legacy_status": "first_list_page_verified_server_deployment_pending"
-    },
-    {
-      "at": "2026-11-01T17:00:00+08:00",
-      "event": "fixed_from_legacy_manifest",
-      "note": "tabFlag true and getDataJY: the view's getIpc turns tabFlag on for jyjgJbxx, and the legacy native_list_contract and archive say the same"
-    },
-    {
-      "at": "2026-11-01T17:00:00+08:00",
-      "event": "sampled_by_legacy_owner",
-      "note": "the legacy collector listed this column to its end every day up to 2026-11-01 (active_manifest proof nonempty, queue saved)"
-    },
-    {
-      "at": "2026-11-01T17:40:00+08:00",
-      "event": "files_scope_widened",
-      "note": "user 2026-11-01: \"3 个文件重发，161 个要取\": records naming no year go by their publication date; a 0-byte file settles alone"
     }
   ]
 }

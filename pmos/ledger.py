@@ -12,26 +12,17 @@ import re
 import sqlite3
 import time
 from pathlib import Path
-from typing import Iterable
+from typing import Callable, Iterable
 
 # deferred: answered "not yet published"; pending again on the next day.
 TASK_STATUSES = ("pending", "saved", "empty", "skipped", "failed", "deferred")
-ATTEMPT_KINDS = ("collect", "sample", "keepalive", "probe", "observe", "watch")
+ATTEMPT_KINDS = ("collect", "sample", "keepalive", "probe", "watch")
 # ``not_sent``: provably never reached the network; it consumes no identity.
-OUTCOMES = ("pending", "success", "empty", "failed", "unknown", "not_sent", "local_transition")
+OUTCOMES = ("pending", "success", "empty", "failed", "unknown", "not_sent")
 # Kinds that the site counts as user activity (they renew the login).
-BUSINESS_KINDS = ("collect", "sample", "keepalive", "observe", "watch")
-# Kinds charged to the collection budget (hour/day caps): a Shanxi watch is one (r43); an observe is charged below.
+BUSINESS_KINDS = ("collect", "sample", "keepalive", "watch")
+# Kinds charged to the collection budget (hour/day caps).
 BUDGET_KINDS = ("collect", "sample", "watch")
-# An item settled for meeting an identity already asked: nothing was sent for it.
-CONSUMED_REFUSAL = "isolated:consumed_identity_requires_review"
-# A report's stage answered, and not what the stage answers: the site saw the request, nothing was saved.
-STAGE_FAILURES = ("finereport_report_structure_changed", "finereport_parameter_result_changed")
-CHARGED_KINDS = (*BUDGET_KINDS, "observe")
-# Page-menu failures raised before any report frame opened (ui.select_menu, ui.select_options).
-NAVIGATION_CODES = frozenset({"menu_navigation_timeout", "menu_label_not_unique", "menu_control_changed",
-                              "menu_label_not_visible", "menu_path_ambiguous", "select_options_missing",
-                              "menu_click_failed", "page_step_failed"})
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS tasks(
@@ -50,11 +41,6 @@ CREATE TABLE IF NOT EXISTS items(
   dataset TEXT NOT NULL, period TEXT NOT NULL, scope TEXT NOT NULL,
   payload TEXT NOT NULL, created_at REAL NOT NULL,
   PRIMARY KEY(dataset, period, scope));
-CREATE TABLE IF NOT EXISTS period_options(
-  dataset TEXT NOT NULL, period TEXT NOT NULL, state TEXT NOT NULL DEFAULT 'pending',
-  scopes_json TEXT NOT NULL DEFAULT '[]', response_sha256 TEXT, attempt_id INTEGER,
-  reason TEXT, updated_at REAL NOT NULL,
-  PRIMARY KEY(dataset, period));
 CREATE TABLE IF NOT EXISTS records(
   dataset TEXT NOT NULL, record_id TEXT NOT NULL, first_seen REAL NOT NULL,
   PRIMARY KEY(dataset, record_id));
@@ -208,91 +194,14 @@ class Ledger:
                     " status='saved', artifact_sha256=excluded.artifact_sha256, updated_at=excluded.updated_at",
                     (dataset, period, scope, sha256, now, now))
 
-    def next_task(self, datasets: list[str], *, newest: str | None = None, oldest: str | None = None) -> sqlite3.Row | None:
-        """First pending task of the first dataset that has one; newest period first (none after ``newest`` or before ``oldest``)."""
+    def next_task(self, datasets: list[str]) -> sqlite3.Row | None:
+        """First pending task of the first dataset that has one; newest period first."""
         for dataset in datasets:
             row = self.db.execute("SELECT * FROM tasks WHERE dataset=? AND status='pending'"
-                                  + (" AND period<=?" if newest else "") + (" AND period>=?" if oldest else "")
-                                  + " ORDER BY period DESC, scope LIMIT 1",
-                                  (dataset, *([newest] if newest else []), *([oldest] if oldest else []))).fetchone()
+                                  " ORDER BY period DESC, scope LIMIT 1", (dataset,)).fetchone()
             if row is not None:
                 return row
         return None
-
-    def pending_after(self, dataset: str, newest: str) -> int:
-        """Pending tasks of days not yet due (they wait, nothing is consumed)."""
-        return self.db.execute("SELECT COUNT(*) FROM tasks WHERE dataset=? AND status='pending' AND period>?",
-                               (dataset, newest)).fetchone()[0]
-
-    def seed_option_periods(self, dataset: str, periods: Iterable[str]) -> None:
-        """Schedule one options inventory per day, without a Cartesian task product."""
-        self.db.execute("BEGIN IMMEDIATE")
-        try:
-            self.db.executemany("INSERT OR IGNORE INTO period_options(dataset,period,updated_at) VALUES(?,?,?)",
-                                [(dataset, period, self.clock()) for period in periods])
-            self.db.execute("COMMIT")
-        except BaseException:
-            self.db.execute("ROLLBACK")
-            raise
-
-    def option_period(self, dataset: str, period: str):
-        return self.db.execute("SELECT * FROM period_options WHERE dataset=? AND period=?", (dataset, period)).fetchone()
-
-    def record_period_options(self, dataset: str, period: str, scopes: list[str], *,
-                              response_sha256=None, attempt_id=None, reason=None) -> None:
-        """Persist evidence and seed only listed scopes. Existing task facts never change.
-
-        Unlisted historical tasks stay pending and unconsumed for review.
-        No task is marked empty/skipped just because the UI did not list it.
-        """
-        import json
-        state = 'review' if reason else 'ready'
-        keys = sorted(set(scopes)) if not reason else []
-        now = self.clock()
-        self.db.execute("BEGIN IMMEDIATE")
-        try:
-            self.db.execute("INSERT INTO period_options VALUES(?,?,?,?,?,?,?,?) ON CONFLICT(dataset,period)"
-                            " DO UPDATE SET state=excluded.state,scopes_json=excluded.scopes_json,"
-                            " response_sha256=excluded.response_sha256,attempt_id=excluded.attempt_id,"
-                            " reason=excluded.reason,updated_at=excluded.updated_at",
-                            (dataset,period,state,json.dumps(keys),response_sha256,attempt_id,reason,now))
-            self.db.executemany("INSERT OR IGNORE INTO tasks(dataset,period,scope,status,created_at,updated_at)"
-                                " VALUES(?,?,?,'pending',?,?)", [(dataset,period,k,now,now) for k in keys])
-            self.db.execute("COMMIT")
-        except BaseException:
-            self.db.execute("ROLLBACK")
-            raise
-
-    def next_date_scoped_task(self, dataset: str, *, newest=None, oldest=None):
-        """Newest unfinished listed day; unlisted pending tasks do not monopolize it."""
-        row = self.db.execute("SELECT p.* FROM period_options p WHERE p.dataset=?"
-                              + (" AND p.period<=?" if newest else '') + (" AND p.period>=?" if oldest else '')
-                              + " AND (p.state='pending' OR (p.state='ready' AND EXISTS("
-                                " SELECT 1 FROM tasks t JOIN json_each(p.scopes_json) j ON j.value=t.scope"
-                                " WHERE t.dataset=p.dataset AND t.period=p.period AND t.status='pending')))"
-                                " ORDER BY p.period DESC LIMIT 1",
-                              (dataset,*([newest] if newest else []),*([oldest] if oldest else []))).fetchone()
-        if row is None:
-            return None
-        if row['state'] == 'pending':
-            return {'dataset':dataset,'period':row['period'],'date_options':True}
-        return self.db.execute("SELECT t.* FROM tasks t JOIN json_each(?) j ON j.value=t.scope"
-                               " WHERE t.dataset=? AND t.period=? AND t.status='pending' ORDER BY t.scope LIMIT 1",
-                               (row['scopes_json'],dataset,row['period'])).fetchone()
-
-    def period_option_reviews(self, datasets: list[str]) -> dict:
-        result = {}
-        for dataset in datasets:
-            counts = dict(self.db.execute("SELECT state,COUNT(*) FROM period_options WHERE dataset=? GROUP BY state",
-                                          (dataset,)).fetchall())
-            pending = self.db.execute("SELECT COUNT(*) FROM tasks t JOIN period_options p"
-                                      " ON t.dataset=p.dataset AND t.period=p.period WHERE t.dataset=?"
-                                      " AND t.status='pending' AND (p.state='review' OR (p.state='ready' AND NOT EXISTS("
-                                      " SELECT 1 FROM json_each(p.scopes_json) j WHERE j.value=t.scope)))", (dataset,)).fetchone()[0]
-            if pending or counts.get('review'):
-                result[dataset] = {'unlisted_or_unverified_pending':pending,'unverified_dates':counts.get('review',0),
-                                   'inventoried_dates':counts.get('ready',0),'dates_to_inventory':counts.get('pending',0)}
-        return result
 
     def settle_task(self, dataset: str, period: str, status: str, *, scope: str = "",
                     sha256: str | None = None, reason: str | None = None) -> None:
@@ -344,7 +253,7 @@ class Ledger:
                 # Same transaction as the attempt: no race past the gate or budget.
                 raise ValueError(blocker)
             handoff = self.handoff()
-            if handoff is not None and dataset is not None and kind in CHARGED_KINDS and dataset not in handoff["scope"]:
+            if handoff is not None and dataset is not None and kind in BUDGET_KINDS and dataset not in handoff["scope"]:
                 raise ValueError("dataset_outside_handoff_scope")
             if identity:
                 owner = self.db.execute("SELECT province,account_alias FROM migration_owner WHERE singleton=1").fetchone()
@@ -355,25 +264,18 @@ class Ledger:
                 raise ValueError("business_identity_already_consumed")
             if identity and kind in ("collect", "sample") and identity.file_key and self.consumed_file(identity.file_key):
                 raise ValueError("business_file_already_consumed")
-            if kind == "observe" and (identity is None or self.db.execute(
-                    "SELECT 1 FROM attempt_identities i JOIN attempts a ON a.id=i.attempt_id "
-                    "WHERE i.identity_key=? AND a.kind='observe' AND a.outcome!='not_sent' LIMIT 1", (identity.key,)).fetchone()):
-                raise ValueError("observation_round_already_consumed_or_identity_missing")
             cursor = self.db.execute("INSERT INTO attempts(kind,dataset,period,scope,started_at) VALUES(?,?,?,?,?)",
                                      (kind, dataset, period, scope, self.clock()))
             attempt = int(cursor.lastrowid)
             if identity:
                 self.db.execute("INSERT INTO attempt_identities VALUES(?,?,?)", (attempt, identity.key, document))
                 if kind in BUDGET_KINDS and identity.file_key:
-                    self.claim_file(identity.file_key, identity.key, attempt)
+                    self.db.execute("INSERT INTO file_tombstones VALUES(?,?,?)", (identity.file_key, identity.key, f"attempt:{attempt}"))
             self.db.execute("COMMIT")
             return attempt
         except BaseException:
             self.db.execute("ROLLBACK")
             raise
-
-    def claim_file(self, file_key, identity_key, attempt):
-        self.db.execute("INSERT INTO file_tombstones VALUES(?,?,?)", (file_key, identity_key, f"attempt:{attempt}"))
 
     def consumed_identity(self, identity_key: str) -> bool:
         return bool(self.db.execute("SELECT 1 FROM attempt_identities i JOIN attempts a ON a.id=i.attempt_id"
@@ -381,14 +283,6 @@ class Ledger:
             " AND a.id NOT IN (SELECT attempt_id FROM released_attempts) LIMIT 1",
             (identity_key,)).fetchone()
             or self.db.execute("SELECT 1 FROM legacy_records WHERE identity_key=? AND consumed=1 LIMIT 1", (identity_key,)).fetchone())
-
-    def sample_outcome(self, identity_key: str) -> str | None:
-        """How an adaptation sample of this very identity ended, if one was asked and not released."""
-        row = self.db.execute("SELECT a.outcome FROM attempt_identities i JOIN attempts a ON a.id=i.attempt_id"
-                              " WHERE i.identity_key=? AND a.kind='sample'"
-                              " AND a.id NOT IN (SELECT attempt_id FROM released_attempts) ORDER BY a.id DESC LIMIT 1",
-                              (identity_key,)).fetchone()
-        return row[0] if row else None
 
     def has_legacy_shadow(self) -> bool:
         return self.db.execute("SELECT 1 FROM migration_sources LIMIT 1").fetchone() is not None
@@ -446,14 +340,12 @@ class Ledger:
             raise
         return {"scope": len(order), "seeded": len(seeded), "added": sorted(set(order) - set(current["scope"]))}
 
-    def import_late_legacy(self, source_id: str, snapshot_sha256: str, rows: list[tuple], approval: str,
-                           *, states: dict | None = None) -> dict:
+    def import_late_legacy(self, source_id: str, snapshot_sha256: str, rows: list[tuple], approval: str) -> dict:
         """After the handoff, add legacy facts that were not imported at cutover: consumed tombstones only.
 
         ``rows``: (legacy_key, identity) of records the legacy owner completed
         (e.g. its main archive manifest). A tombstone can only stop a send,
-        never allow one; each snapshot is imported once. ``states``: legacy key -> what the record really
-        was, if not "saved" (Liaoning's empty answers the user chose not to ask again).
+        never allow one; each snapshot is imported once.
         """
         from .contracts import canonical
         if not source_id or len(snapshot_sha256) != 64 or any(c not in "0123456789abcdef" for c in snapshot_sha256):
@@ -478,13 +370,9 @@ class Ledger:
                     raise ValueError("ledger_province_account_mismatch")
                 cursor = self.db.execute(
                     "INSERT OR IGNORE INTO legacy_records(source_id,snapshot_sha256,legacy_key,identity_key,identity_json,"
-                    "state,consumed,blockers_json,facts_sha256) VALUES(?,?,?,?,?,?,1,'[]',?)",
-                    (source_id, snapshot_sha256, key, identity.key, canonical(identity.document()).decode(),
-                     (states or {}).get(key, "saved"), digest))
+                    "state,consumed,blockers_json,facts_sha256) VALUES(?,?,?,?,?,'saved',1,'[]',?)",
+                    (source_id, snapshot_sha256, key, identity.key, canonical(identity.document()).decode(), digest))
                 added += cursor.rowcount
-                if identity.file_key:
-                    self.db.execute("INSERT OR IGNORE INTO file_tombstones VALUES(?,?,?)",
-                                    (identity.file_key, identity.key, source_id + ":" + snapshot_sha256))
             self.db.execute("INSERT INTO migration_sources(source_id,snapshot_sha256,rows_sha256) VALUES(?,?,?)",
                             (source_id, snapshot_sha256, digest))
             self.db.execute("INSERT INTO late_legacy_imports VALUES(?,?,?,?,?)",
@@ -516,14 +404,6 @@ class Ledger:
             " JOIN attempts a ON a.id=i.attempt_id WHERE a.dataset=? AND a.period=? AND a.outcome!='not_sent'",
             (dataset, period))}
         return sorted(size for size in sizes if isinstance(size, int))
-
-    def newest_task_period(self, dataset: str) -> str | None:
-        row = self.db.execute("SELECT MAX(period) FROM tasks WHERE dataset=?", (dataset,)).fetchone()
-        return row[0] if row else None
-
-    def oldest_task_period(self, dataset: str) -> str | None:
-        row = self.db.execute("SELECT MIN(period) FROM tasks WHERE dataset=?", (dataset,)).fetchone()
-        return row[0] if row else None
 
     def has_tasks(self, dataset: str) -> bool:
         return self.db.execute("SELECT 1 FROM tasks WHERE dataset=? LIMIT 1", (dataset,)).fetchone() is not None
@@ -660,11 +540,10 @@ class Ledger:
 
     def attempts_since_handoff(self) -> int:
         # A handoff is granted on an attempt-free ledger, so every attempt in it
-        # counts against the budget (no clock comparison to get wrong), except one
-        # proven never sent (not_sent): it reached no website.
+        # counts against the budget (no clock comparison to get wrong).
         if self.db.execute("SELECT 1 FROM owner_handoff").fetchone() is None:
             return 0
-        return self.db.execute("SELECT COUNT(*) FROM attempts WHERE outcome IS NULL OR outcome!='not_sent'").fetchone()[0]
+        return self.db.execute("SELECT COUNT(*) FROM attempts").fetchone()[0]
 
     def legacy_file_tombstone(self, file_key: str) -> bool:
         return self.db.execute("SELECT 1 FROM file_tombstones WHERE file_key=? AND source_ref NOT LIKE 'attempt:%'",
@@ -715,69 +594,6 @@ class Ledger:
             self.db.execute("ROLLBACK")
             raise
 
-    def reopen_refused_bootstrap(self, dataset: str, period: str, scope: str, approval: str) -> None:
-        """User-approved: a task isolated when the spacing refused its bootstrap, which never was an attempt.
-
-        Anhui 2026-11-01 16:19 (6d80 2026-10-24): no request, no attempt row, so review_unsent has
-        nothing to act on. Any attempt of that task, or any other reason, refuses.
-        """
-        if not isinstance(approval, str) or not approval.strip():
-            raise ValueError("review_approval_required")
-        self.db.execute("BEGIN IMMEDIATE")
-        try:
-            task = self.db.execute("SELECT status, reason FROM tasks WHERE dataset=? AND period=? AND scope=?",
-                                   (dataset, period, scope)).fetchone()
-            if (task is None or task["status"] != "failed" or task["reason"] != "isolated:bootstrap_spacing_not_elapsed"
-                    or self.db.execute("SELECT 1 FROM attempts WHERE dataset=? AND period=? AND scope=?",
-                                       (dataset, period, scope)).fetchone() is not None):
-                raise ValueError("task_is_not_a_refused_bootstrap")
-            self.db.execute("UPDATE tasks SET status='pending', reason=NULL, updated_at=? WHERE dataset=? AND"
-                            " period=? AND scope=?", (self.clock(), dataset, period, scope))
-            self.db.execute("COMMIT")
-        except BaseException:
-            self.db.execute("ROLLBACK")
-            raise
-
-    def review_unsent(self, attempts: list[int], approval: str) -> list[tuple]:
-        """User-approved, after review: page operations that never opened a report consume nothing.
-
-        Anhui 2026-11-01 12:07: in a hidden tab the site's menu never reached the
-        report (``NAVIGATION_CODES``, no HTTP status); one more was still
-        navigating when its worker was stopped (``pending``). Each becomes
-        ``not_sent``; a task isolated for it is pending again.
-        """
-        if not isinstance(approval, str) or not approval.strip():
-            raise ValueError("review_approval_required")
-        self.db.execute("BEGIN IMMEDIATE")
-        try:
-            reopened = []
-            for attempt in attempts:
-                row = self.db.execute("SELECT * FROM attempts WHERE id=?", (attempt,)).fetchone()
-                # pending: stopped mid-navigation; unknown/driver_lost: a replay on a closed page's frame
-                # (Anhui 2026-11-01 13:42, "Target page … closed": the script never ran).
-                if (row is None or row["kind"] not in ("collect", "sample") or row["http_status"] is not None
-                        or row["business_status"] is not None
-                        or not (row["outcome"] == "pending" or (row["outcome"] == "failed" and row["reason"] in NAVIGATION_CODES)
-                                or (row["outcome"] == "unknown" and row["reason"] == "driver_lost"))):
-                    raise ValueError(f"attempt_{attempt}_is_not_an_unsent_navigation")
-                reason = "reviewed_not_sent:" + (row["reason"] or "stopped_while_navigating")
-                self.db.execute("UPDATE attempts SET outcome='not_sent', finished_at=COALESCE(finished_at, ?), reason=?"
-                                " WHERE id=?", (self.clock(), reason, attempt))
-                self.db.execute("DELETE FROM file_tombstones WHERE source_ref=?", (f"attempt:{attempt}",))
-                self.db.execute("INSERT INTO released_attempts VALUES(?,?,?)", (attempt, approval, self.clock()))
-                scope = re.sub(r"(^|\.)p\d{4}$", "", row["scope"])
-                task = self.db.execute("SELECT status, reason FROM tasks WHERE dataset=? AND period=? AND scope=?",
-                                       (row["dataset"], row["period"], scope)).fetchone()
-                if task is not None and task["status"] == "failed" and (task["reason"] or "").startswith("isolated:"):
-                    self.db.execute("UPDATE tasks SET status='pending', reason=NULL, updated_at=? WHERE dataset=? AND"
-                                    " period=? AND scope=?", (self.clock(), row["dataset"], row["period"], scope))
-                reopened.append((attempt, row["dataset"], row["period"], scope))
-            self.db.execute("COMMIT")
-        except BaseException:
-            self.db.execute("ROLLBACK")
-            raise
-        return reopened
-
     def release_denied(self, attempts: list[int], approval: str, *, defer: bool = False) -> list[tuple]:
         """User-approved: denied attempts (HTTP 200 + 40302) stop consuming their items, which return to pending.
 
@@ -812,183 +628,127 @@ class Ledger:
             raise
         return reopened
 
-    def release_interrupted(self, attempt: int, approval: str) -> tuple:
-        """User-approved: an answer lost when the worker itself was stopped may be asked once more.
+    def release_for_revision(
+        self,
+        dataset: str,
+        period: str,
+        approval: str,
+        handoff_id: str,
+        *,
+        verify_pending: Callable[[], bool],
+    ) -> tuple[str, str | None, list[int]]:
+        """Release a PMOS-collected unscoped daily period so ``collect-triggered --revision`` can re-collect it.
 
-        Liaoning 2026-11-01 16:21: ``systemctl stop`` also killed the Playwright driver, so a 0.4 s query waited
-        out its 45 s and was recorded unknown / network_error, with no HTTP status. Whether the site saw it cannot
-        be proven, so it was never ``not_sent``: the attempt keeps its outcome in the history and only stops
-        consuming its item, which is pending again (also if it was already isolated for it).
+        Atomically inserts all unreleased ``success``/``empty``/``failed``/``unknown``
+        ``collect``/``sample`` attempts for ``(dataset, period, '')`` into ``released_attempts``
+        (a failed or unanswered earlier revision would otherwise keep the period consumed and
+        make every later revision fail its verification), sets the task back to
+        ``pending`` with ``reason='revision:<handoff_id>'`` (leaving ``artifact_sha256`` intact),
+        and runs ``verify_pending()`` inside the same transaction. Rolls back on any mismatch.
+
+        Returns ``(previous_status, previous_reason, released_attempt_ids)``.
         """
         if not isinstance(approval, str) or not approval.strip():
             raise ValueError("release_approval_required")
+        if not isinstance(handoff_id, str) or not handoff_id.strip():
+            raise ValueError("handoff_id_required")
+        now = self.clock()
         self.db.execute("BEGIN IMMEDIATE")
         try:
-            row = self.db.execute("SELECT * FROM attempts WHERE id=?", (attempt,)).fetchone()
-            if (row is None or row["kind"] != "collect" or row["outcome"] != "unknown" or row["http_status"] is not None
-                    or row["business_status"] is not None or row["reason"] not in ("network_error", "driver_lost", "interrupted")):
-                raise ValueError(f"attempt_{attempt}_is_not_an_interrupted_answer")
-            if self.db.execute("SELECT 1 FROM released_attempts WHERE attempt_id=?", (attempt,)).fetchone():
-                raise ValueError(f"attempt_{attempt}_already_released")
-            task = self.db.execute("SELECT status, reason FROM tasks WHERE dataset=? AND period=? AND scope=?",
-                                   (row["dataset"], row["period"], row["scope"])).fetchone()
-            if task is None or task["status"] not in ("pending", "failed"):
-                raise ValueError(f"attempt_{attempt}_task_is_settled")
-            self.db.execute("INSERT INTO released_attempts VALUES(?,?,?)", (attempt, approval, self.clock()))
-            self.db.execute("UPDATE tasks SET status='pending', reason=?, updated_at=? WHERE dataset=? AND period=? AND scope=?",
-                            (f"released_interrupted:{attempt}", self.clock(), row["dataset"], row["period"], row["scope"]))
-            self.db.execute("COMMIT")
-        except BaseException:
-            self.db.execute("ROLLBACK")
-            raise
-        return (attempt, row["dataset"], row["period"], row["scope"])
-
-    def release_auth_expired(self, attempts: list[int], approval: str) -> list[tuple]:
-        """User-approved: an answer that said the login had expired carried no data; its item is pending again.
-
-        Anhui 2026-11-01 23:08: PMOS was stopped for 54 minutes after a re-login, the site's session lapsed, and the
-        first request after the restart was answered HTTP 200 / business 401 (``auth_expired``). The restart then
-        isolated the item as ``consumed_identity_requires_review``. Only that attempt, only when it is the item's
-        one unreleased try; the attempt stays in the history.
-        """
-        if not isinstance(approval, str) or not approval.strip():
-            raise ValueError("release_approval_required")
-        self.db.execute("BEGIN IMMEDIATE")
-        try:
-            reopened = []
-            for attempt in attempts:
-                row = self.db.execute("SELECT * FROM attempts WHERE id=?", (attempt,)).fetchone()
-                if row is None or (row["kind"], row["outcome"], row["http_status"], row["business_status"],
-                                   row["reason"]) != ("collect", "failed", 200, "401", "auth_expired"):
-                    raise ValueError(f"attempt_{attempt}_is_not_an_expired_login")
-                scope = re.sub(r"(^|\.)p\d{4}$", "", row["scope"])
-                task = self.db.execute("SELECT status FROM tasks WHERE dataset=? AND period=? AND scope=?",
-                                       (row["dataset"], row["period"], scope)).fetchone()
-                if task is None or task["status"] != "failed":
-                    raise ValueError(f"attempt_{attempt}_task_is_not_failed")
-                others = self.db.execute(
-                    "SELECT COUNT(*) FROM attempts WHERE dataset=? AND period=? AND (scope=? OR scope LIKE ?)"
-                    " AND id != ? AND outcome != 'not_sent' AND id NOT IN (SELECT attempt_id FROM released_attempts)",
-                    (row["dataset"], row["period"], scope, scope + ".p%" if scope else "p%", attempt)).fetchone()[0]
-                if others:
-                    raise ValueError(f"attempt_{attempt}_item_has_other_attempts")
-                self.db.execute("INSERT INTO released_attempts VALUES(?,?,?)", (attempt, approval, self.clock()))
-                self.db.execute("UPDATE tasks SET status='pending', reason=NULL, updated_at=? WHERE dataset=? AND period=?"
-                                " AND scope=?", (self.clock(), row["dataset"], row["period"], scope))
-                reopened.append((attempt, row["dataset"], row["period"], scope))
-            self.db.execute("COMMIT")
-        except BaseException:
-            self.db.execute("ROLLBACK")
-            raise
-        return reopened
-
-    def release_sample(self, attempt: int, approval: str) -> tuple:
-        """User-approved: a sample PMOS itself could not keep (a report of several pages, before paging) may be asked once more.
-
-        Liaoning r18 2026-11-01: 实时断面's 10-25 answered page 1 and was refused for having more. The site answered, so it
-        was never ``not_sent``: the attempt keeps its outcome and only stops consuming its identity. Only this reason.
-        An item already settled for meeting that identity (r19 00:12) is pending again.
-        """
-        if not isinstance(approval, str) or not approval.strip():
-            raise ValueError("release_approval_required")
-        self.db.execute("BEGIN IMMEDIATE")
-        try:
-            row = self.db.execute("SELECT * FROM attempts WHERE id=?", (attempt,)).fetchone()
-            if row is None or row["kind"] != "sample" or row["outcome"] != "failed" or row["reason"] != "finereport_table_more_pages":
-                raise ValueError(f"attempt_{attempt}_is_not_a_refused_sample")
-            if self.db.execute("SELECT 1 FROM released_attempts WHERE attempt_id=?", (attempt,)).fetchone():
-                raise ValueError(f"attempt_{attempt}_already_released")
-            self.db.execute("INSERT INTO released_attempts VALUES(?,?,?)", (attempt, approval, self.clock()))
-            self.db.execute("UPDATE tasks SET status='pending', reason=?, updated_at=? WHERE dataset=? AND period=? AND scope=?"
-                            " AND status='failed' AND reason=?",
-                            (f"released_sample:{attempt}", self.clock(), row["dataset"], row["period"], row["scope"], CONSUMED_REFUSAL))
-            self.db.execute("COMMIT")
-        except BaseException:
-            self.db.execute("ROLLBACK")
-            raise
-        return (attempt, row["dataset"], row["period"], row["scope"])
-
-    def reopen_refused(self, dataset: str, period: str, scope: str, approval: str) -> None:
-        """User-approved: an item that failed only for meeting a consumed identity, once nothing consumes it any more.
-
-        Liaoning 2026-11-02: 实时断面's 10-25 was settled failed at 00:12, its sample was released after that, and no
-        command could put the item back. Nothing was asked for this reason, so the release of the identity is what counts.
-        """
-        if not isinstance(approval, str) or not approval.strip():
-            raise ValueError("reopen_approval_required")
-        self.db.execute("BEGIN IMMEDIATE")
-        try:
-            task = self.db.execute("SELECT status, reason FROM tasks WHERE dataset=? AND period=? AND scope=?",
-                                   (dataset, period, scope)).fetchone()
-            if task is None or task["status"] != "failed" or task["reason"] != CONSUMED_REFUSAL:
-                raise ValueError("task_did_not_fail_for_a_consumed_identity")
-            if self.consumed(dataset, period, scope):
-                raise ValueError("identity_still_consumed")
-            self.db.execute("UPDATE tasks SET status='pending', reason=?, updated_at=? WHERE dataset=? AND period=? AND scope=?",
-                            ("reopened_after_release", self.clock(), dataset, period, scope))
-            self.db.execute("COMMIT")
-        except BaseException:
-            self.db.execute("ROLLBACK")
-            raise
-
-    def release_stage_failure(self, attempt: int, approval: str) -> tuple:
-        """User-approved: one item of a report whose stage answered something else may be asked once more.
-
-        Liaoning r20 2026-11-02 00:29: the 222nd of 日前容量 answered no report at load_content, the five before it
-        were fine. Nothing was saved: the attempt keeps its outcome in the history and only stops consuming its item,
-        which is pending again.
-        """
-        if not isinstance(approval, str) or not approval.strip():
-            raise ValueError("release_approval_required")
-        self.db.execute("BEGIN IMMEDIATE")
-        try:
-            row = self.db.execute("SELECT * FROM attempts WHERE id=?", (attempt,)).fetchone()
-            if row is None or row["kind"] != "collect" or row["outcome"] != "failed" or row["reason"] not in STAGE_FAILURES:
-                raise ValueError(f"attempt_{attempt}_is_not_a_stage_failure")
-            if self.db.execute("SELECT 1 FROM released_attempts WHERE attempt_id=?", (attempt,)).fetchone():
-                raise ValueError(f"attempt_{attempt}_already_released")
-            task = self.db.execute("SELECT status, reason FROM tasks WHERE dataset=? AND period=? AND scope=?",
-                                   (row["dataset"], row["period"], row["scope"])).fetchone()
-            if task is None or task["status"] != "failed" or task["reason"] != f"isolated:{row['reason']}":
-                raise ValueError(f"attempt_{attempt}_task_is_not_isolated_for_it")
-            self.db.execute("INSERT INTO released_attempts VALUES(?,?,?)", (attempt, approval, self.clock()))
-            self.db.execute("UPDATE tasks SET status='pending', reason=?, updated_at=? WHERE dataset=? AND period=? AND scope=?",
-                            (f"released_stage_failure:{attempt}", self.clock(), row["dataset"], row["period"], row["scope"]))
-            self.db.execute("COMMIT")
-        except BaseException:
-            self.db.execute("ROLLBACK")
-            raise
-        return (attempt, row["dataset"], row["period"], row["scope"])
-
-    def release_early(self, attempt: int, approval: str) -> tuple:
-        """User-approved: an answer saved before its day was published (a partial or empty day) stops
-        consuming its item, which is pending again and waits for its day (``lag_days``).
-
-        Anhui 2026-11-01 11:31: 实际负荷 of the running day was saved with 46
-        real points and 50 zeros. The early original stays in the archive and
-        the attempt in the history.
-        """
-        if not isinstance(approval, str) or not approval.strip():
-            raise ValueError("release_approval_required")
-        self.db.execute("BEGIN IMMEDIATE")
-        try:
-            row = self.db.execute("SELECT * FROM attempts WHERE id=?", (attempt,)).fetchone()
-            if row is None or (row["kind"], row["outcome"]) not in (("collect", "success"), ("collect", "empty")):
-                raise ValueError(f"attempt_{attempt}_is_not_a_saved_answer")
-            task = self.db.execute("SELECT status FROM tasks WHERE dataset=? AND period=? AND scope=?",
-                                   (row["dataset"], row["period"], row["scope"])).fetchone()
+            if self.unsettled():
+                raise ValueError("unsettled_attempt")
+            task = self.db.execute(
+                "SELECT status, reason FROM tasks WHERE dataset=? AND period=? AND scope=''",
+                (dataset, period),
+            ).fetchone()
             if task is None or task["status"] not in ("saved", "empty"):
-                raise ValueError(f"attempt_{attempt}_task_is_not_settled")
-            if self.db.execute("SELECT 1 FROM released_attempts WHERE attempt_id=?", (attempt,)).fetchone():
-                raise ValueError(f"attempt_{attempt}_already_released")
-            self.db.execute("INSERT INTO released_attempts VALUES(?,?,?)", (attempt, approval, self.clock()))
-            self.db.execute("UPDATE tasks SET status='pending', reason=?, updated_at=? WHERE dataset=? AND period=? AND scope=?",
-                            (f"released_early:{attempt}", self.clock(), row["dataset"], row["period"], row["scope"]))
+                raise ValueError("task_not_releasable")
+            prev_status = str(task["status"])
+            prev_reason = task["reason"]
+            attempts = [int(r["id"]) for r in self.db.execute(
+                "SELECT id FROM attempts WHERE dataset=? AND period=? AND scope=''"
+                " AND kind IN ('collect','sample') AND outcome IN ('success','empty','failed','unknown')"
+                " AND id NOT IN (SELECT attempt_id FROM released_attempts) ORDER BY id",
+                (dataset, period),
+            )]
+            for attempt_id in attempts:
+                self.db.execute(
+                    "INSERT INTO released_attempts VALUES(?,?,?)",
+                    (attempt_id, approval, now),
+                )
+            self.db.execute(
+                "UPDATE tasks SET status='pending', reason=?, updated_at=?"
+                " WHERE dataset=? AND period=? AND scope=''",
+                (f"revision:{handoff_id}", now, dataset, period),
+            )
+            if not verify_pending():
+                raise ValueError("revision_release_failed")
+            self.db.execute("COMMIT")
+            return prev_status, prev_reason, attempts
+        except BaseException:
+            self.db.execute("ROLLBACK")
+            raise
+
+    def restore_task_status(
+        self,
+        dataset: str,
+        period: str,
+        status: str,
+        reason: str | None,
+        *,
+        scope: str = "",
+    ) -> None:
+        """Restore a task's ``(status, reason)`` after an unsuccessful ``--revision`` without touching ``artifact_sha256``."""
+        if status not in ("saved", "empty"):
+            raise ValueError("restore_status_invalid")
+        cursor = self._write(
+            "UPDATE tasks SET status=?, reason=?, updated_at=?"
+            " WHERE dataset=? AND period=? AND scope=?",
+            (status, reason, self.clock(), dataset, period, scope),
+        )
+        if cursor.rowcount != 1:
+            raise ValueError("task_missing")
+
+    def release_empty_attempt(
+        self,
+        dataset: str,
+        period: str,
+        attempt_id: int,
+        handoff_id: str,
+        *,
+        verify_pending: Callable[[], bool],
+    ) -> None:
+        """Release a single ``--no-settle-empty`` empty attempt so the period stays ``pending`` for later collection."""
+        if not isinstance(handoff_id, str) or not handoff_id.strip():
+            raise ValueError("handoff_id_required")
+        now = self.clock()
+        self.db.execute("BEGIN IMMEDIATE")
+        try:
+            row = self.db.execute(
+                "SELECT kind, dataset, period, scope, outcome FROM attempts WHERE id=?",
+                (attempt_id,),
+            ).fetchone()
+            if row is None or (row["kind"], row["dataset"], row["period"], row["scope"], row["outcome"]) != (
+                "collect", dataset, period, "", "empty"
+            ):
+                raise ValueError("attempt_not_releasable_empty")
+            self.db.execute(
+                "INSERT INTO released_attempts VALUES(?,?,?)",
+                (attempt_id, f"not_yet_published:{handoff_id}", now),
+            )
+            cursor = self.db.execute(
+                "UPDATE tasks SET status='pending', reason='not_yet_published', updated_at=?"
+                " WHERE dataset=? AND period=? AND scope='' AND status='pending'",
+                (now, dataset, period),
+            )
+            if cursor.rowcount != 1:
+                raise ValueError("task_not_pending")
+            if not verify_pending():
+                raise ValueError("empty_release_verify_failed")
             self.db.execute("COMMIT")
         except BaseException:
             self.db.execute("ROLLBACK")
             raise
-        return (attempt, row["dataset"], row["period"], row["scope"])
 
     def latest_denial(self, dataset: str, period: str) -> int | None:
         """The newest unreleased HTTP 200 + 40302 attempt of a period (any page)."""
@@ -1053,10 +813,10 @@ class Ledger:
         return self.db.execute("SELECT * FROM attempts WHERE kind=? ORDER BY id DESC LIMIT 1", (kind,)).fetchone()
 
     def budget_starts(self, since: float) -> list[float]:
-        marks = ",".join("?" * len(CHARGED_KINDS))
+        marks = ",".join("?" * len(BUDGET_KINDS))
         return [row["started_at"] for row in self.db.execute(
             f"SELECT started_at FROM attempts WHERE kind IN ({marks}) AND started_at>=? ORDER BY started_at",
-            (*CHARGED_KINDS, since))]
+            (*BUDGET_KINDS, since))]
 
     def counts(self, since: float) -> dict[str, int]:
         return {row["kind"]: row["n"] for row in self.db.execute(

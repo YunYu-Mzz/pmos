@@ -18,10 +18,9 @@ adapters/publication_listing.py, adapters/publications.py).
 from __future__ import annotations
 
 import asyncio
-import json
 import re
 
-from ..faults import Fault, driver_gone
+from ..faults import Fault
 
 _BUSY_JS = """() => ![...document.querySelectorAll('[aria-busy="true"], .el-loading-mask')]
   .some(e => e.getClientRects().length && getComputedStyle(e).visibility !== 'hidden')"""
@@ -187,11 +186,9 @@ def frames_matching(page, needle: str) -> list:
     return [frame for frame in page.frames if needle in frame.url and not getattr(frame, "is_detached", lambda: False)()]
 
 
-MENU_WAIT_SECONDS = 20
-
 # Liaoning: a report opens from the column page's own menu component, as the
 # legacy worker's OPEN_REPORT did (chAside.handleNodeClick on the decrypted
-# menu entry with this route, and infoCode when given); the page creates the frame itself.
+# menu entry with this infoCode and route); the page creates the frame itself.
 _SITE_MENU_JS = """x => {
   const seen = new Set(), vms = [], queue = [...document.querySelectorAll('*')].map(e => e.__vue__).filter(Boolean);
   while (queue.length) { const v = queue.shift(); if (seen.has(v)) continue; seen.add(v); vms.push(v); queue.push(...(v.$children || [])); }
@@ -200,27 +197,11 @@ _SITE_MENU_JS = """x => {
   if (!aside || !header || !header.menuBoxObj || typeof aside.handleNodeClick !== 'function') throw new Error('site_menu_missing');
   const rows = [], walk = list => { for (const r of list || []) { rows.push(r); walk(r.children || r.childList || []); } };
   walk(aside.decryData(JSON.parse(JSON.stringify(Object.values(header.menuBoxObj).flat()))));
-  const found = rows.filter(r => r.viewname === x.route && (!x.source || r.infoCode === x.source));
-  // One report can sit under two menu paths (Liaoning's 064, 065, 066): either opens it. Two different reports are no answer.
-  if (!found.length || new Set(found.map(r => r.infoCode)).size !== 1) throw new Error('site_menu_entry_missing');
+  const found = rows.filter(r => r.infoCode === x.source && r.viewname === x.route);
+  if (found.length !== 1) throw new Error('site_menu_entry_missing');
   aside.handleNodeClick(found[0], aside.$refs.tree && aside.$refs.tree.getNode(found[0].guid));
   return true;
 }"""
-
-
-async def bring_forward(page) -> None:
-    """A hidden tab first comes to the front (as the Anhui legacy ensure_visible).
-
-    Anhui 2026-11-01 12:07: in a background Edge tab the tree's expand and the
-    dropdown's transitions never finished; every menu step waited out its
-    timeout (menu_navigation_timeout, select_options_missing).
-    """
-    try:
-        state = await page.evaluate("document.visibilityState")
-    except Exception:
-        state = None                      # bring_to_front reports the real page error
-    if state != "visible":
-        await page.bring_to_front()
 
 
 async def ensure_frame(page, request: dict, timeout: float):
@@ -230,23 +211,13 @@ async def ensure_frame(page, request: dict, timeout: float):
         return found[0]
     if len(found) > 1:
         raise Fault("report_frame_ambiguous", "local")
-    if request.get("existing_frame_only"):
-        raise Fault("observation_existing_frame_missing", "local", unsent=True)
-    await bring_forward(page)
     loop = asyncio.get_running_loop()
     if request.get("site_menu"):
-        # A page just opened has no menu yet (Liaoning 2026-11-01 20:11:42: one second after a recycle a report
-        # was paused for a missing menu entry): it gets its time before an absent entry is believed.
-        menu_deadline = loop.time() + min(timeout, MENU_WAIT_SECONDS)
-        while True:
-            try:
-                await page.evaluate(_SITE_MENU_JS, request["site_menu"])
-                break
-            except Exception as exc:
-                if loop.time() >= menu_deadline:
-                    raise Fault("site_menu_entry_missing" if "site_menu_entry_missing" in str(exc) else "site_menu_missing",
-                                "local") from None
-                await asyncio.sleep(0.5)
+        try:
+            await page.evaluate(_SITE_MENU_JS, request["site_menu"])
+        except Exception as exc:
+            raise Fault("site_menu_entry_missing" if "site_menu_entry_missing" in str(exc) else "site_menu_missing",
+                        "local") from None
         deadline = loop.time() + timeout
         while loop.time() < deadline:
             found = frames_matching(page, needle)
@@ -298,29 +269,16 @@ async def select_menu(page, labels: list, timeout: float, *, hover_exit: bool = 
     """Open the menu leaf ``labels`` (root section first) in the site's left tree.
 
     ``force``: click the leaf even if it is the current one (a re-entry).
-    A failure before the leaf is clicked opened no report, so nothing of it was
-    sent (``unsent``); after that click the report's own requests may have run.
     """
-    await bring_forward(page)
-    state = {"leaf_clicked": False}
-    try:
-        await _select_menu(page, labels, timeout, hover_exit, force, state)
-    except Fault as fault:
-        if state["leaf_clicked"] or fault.unsent:
-            raise
-        raise Fault(fault.code, fault.category, http_status=fault.http_status, unsent=True, detail=fault.detail) from None
-    except Exception as exc:
-        # A Playwright step that gave up (a click not actionable within its timeout, a scroll) before the
-        # leaf was clicked opened no report either. Anhui r23 2026-11-01 22:14: such a raw timeout was
-        # recorded as ``transport_exception`` (network) and stopped the whole province; it is this
-        # report's page step. A dead driver stays the engine's (DriverLost).
-        if state["leaf_clicked"] or driver_gone(exc):
-            raise
-        raise Fault("menu_click_failed", "local", unsent=True, detail={"error": type(exc).__name__}) from None
-
-
-async def _select_menu(page, labels: list, timeout: float, hover_exit: bool, force: bool, state: dict) -> None:
-    await select_section(page, labels[0], timeout)
+    nodes = await page.locator(".el-tree-node").evaluate_all(_MENU_NODES_JS)
+    if not any(n["path"] == labels[:1] and n["visible"] for n in nodes):
+        # The root section is chosen in the horizontal top menu first.
+        top = page.locator(".el-menu-item:visible, .el-submenu__title:visible").filter(
+            has_text=re.compile(r"^\s*" + re.escape(labels[0]) + r"\s*$"))
+        if await top.count() != 1:
+            raise Fault("menu_label_not_unique", "local")
+        await top.click(timeout=timeout * 1000)
+        await asyncio.sleep(0.3)
     if hover_exit:
         await _leave_hover_menu(page)
     for depth in range(1, len(labels) + 1):
@@ -329,6 +287,7 @@ async def _select_menu(page, labels: list, timeout: float, hover_exit: bool, for
         if (node["current"] and not force) if leaf else node["expanded"]:
             continue
         item = page.locator(".el-tree-node").nth(node["index"])
+        # Labels: .asideTreeSpan / .el-tree-node__label (Liaoning, Anhui), .span-ellipsis (Shanxi portal).
         target = item.locator(":scope > .el-tree-node__content .asideTreeSpan, :scope > .el-tree-node__content .el-tree-node__label,"
                               " :scope > .el-tree-node__content > .span-ellipsis"
                               if leaf else ":scope > .el-tree-node__content > .el-tree-node__expand-icon")
@@ -336,20 +295,10 @@ async def _select_menu(page, labels: list, timeout: float, hover_exit: bool, for
             raise Fault("menu_control_changed", "local")
         await target.scroll_into_view_if_needed(timeout=timeout * 1000)
         point = await target.evaluate(_VISIBLE_POINT_JS)
-        loop = asyncio.get_running_loop()
-        settle = loop.time() + min(timeout, 3)
-        while point is None and loop.time() < settle:
-            await asyncio.sleep(0.2)
-            point = await target.evaluate(_VISIBLE_POINT_JS)
         if point is None:
-            box = await target.evaluate("e => { const r = e.getBoundingClientRect(); return [Math.round(r.width),"
-                                        " Math.round(r.height), e.getClientRects().length]; }")
-            raise Fault("menu_label_not_visible", "local", detail={
-                "menu_depth": depth, "menu_label": labels[depth - 1], "menu_target": "label" if leaf else "expand_icon",
-                "box_width": box[0], "box_height": box[1], "box_rects": box[2]})
-        state["leaf_clicked"] = state["leaf_clicked"] or leaf
-        # Verify the tree below instead of waiting for unrelated SPA navigation.
-        await target.click(position=point, timeout=timeout * 1000, no_wait_after=True)
+            raise Fault("menu_label_not_visible", "local")
+        await target.click(position=point, timeout=timeout * 1000)
+        loop = asyncio.get_running_loop()
         deadline = loop.time() + timeout
         while True:
             node = await _menu_node(page, labels[:depth], timeout)
@@ -358,39 +307,6 @@ async def _select_menu(page, labels: list, timeout: float, hover_exit: bool, for
             if loop.time() > deadline:
                 raise Fault("menu_navigation_timeout", "local")
             await asyncio.sleep(0.1)
-
-
-async def select_section(page, label: str, timeout: float) -> None:
-    """Select the horizontal market tab, including just after login/recycle.
-
-    Wait for the actual header to load; nested/hover menu labels do not
-    identify the top tab. Verify the requested tree before touching a report.
-    """
-    nodes = await page.locator(".el-tree-node").evaluate_all(_MENU_NODES_JS)
-    if any(n["path"] == [label] and n["visible"] for n in nodes):
-        return
-    loop = asyncio.get_running_loop()
-    deadline = loop.time() + timeout
-    exact = re.compile(r"^\s*" + re.escape(label) + r"\s*$")
-    while True:
-        # Anhui's horizontal tabs are direct LI children. A same-named entry
-        # can also appear in a hover menu or nested submenu.
-        top = page.locator(".el-menu--horizontal > .el-menu-item:visible, "
-                           ".el-menu--horizontal > .el-submenu > .el-submenu__title:visible").filter(has_text=exact)
-        count = await top.count()
-        if count == 0 and await page.locator(".el-menu--horizontal").count() == 0:
-            top = page.locator(".el-menu-item:visible, .el-submenu__title:visible").filter(has_text=exact)
-            count = await top.count()
-        if count == 1:
-            break
-        if count > 1:
-            raise Fault("menu_label_not_unique", "local")
-        if loop.time() >= deadline:
-            raise Fault("menu_navigation_timeout", "local")
-        await asyncio.sleep(0.2)
-    await top.click(timeout=max(1, (deadline - loop.time()) * 1000), no_wait_after=True)
-    await _leave_hover_menu(page)
-    await _menu_node(page, [label], max(0.1, deadline - loop.time()))
 
 
 async def _leave_hover_menu(page) -> None:
@@ -426,150 +342,35 @@ async def _field(frame, field: dict):
     else:
         item = frame.locator(".el-form-item").filter(has=frame.get_by_text(field["label"], exact=True))
         locator = item.locator("input")
-    # A report's form may still be rendering just after its frame opened (Anhui 2026-11-01 12:5x,
-    # queryRqscjjcqfslj): wait for the field; two of them is a changed form at once.
-    deadline = asyncio.get_running_loop().time() + 10
-    while (count := await locator.count()) == 0 and asyncio.get_running_loop().time() < deadline:
-        await asyncio.sleep(0.2)
-    if count != 1:
+    if await locator.count() != 1:
         raise Fault("form_field_changed", "local")
     return locator
-
-
-_OPTION_VALUE_JS = """e => { const v = e.__vue__ ? e.__vue__.value : undefined;
-  return typeof v === 'string' || (typeof v === 'number' && isFinite(v)) ? String(v) : null; }"""
-
-
-async def _close_dropdown(locator, listed) -> None:
-    """Leave no select open (Anhui r19 2026-11-01 15:48:20): the next click on it would close it, not open it,
-    and its items, still visible while it fades out, would not answer."""
-    await locator.press("Escape")
-    deadline = asyncio.get_running_loop().time() + 2
-    while await listed.count() and asyncio.get_running_loop().time() < deadline:
-        await asyncio.sleep(0.1)
 
 
 async def fill(frame, field: dict, timeout: float) -> None:
     locator = await _field(frame, field)
     value = field["value"]
-    if not field.get("any_listed") and await locator.input_value() == value:
+    if await locator.input_value() == value:
         return
-    own_value = None
     if field.get("kind", "date") == "date":
         await locator.fill(value)
         await locator.press("Enter")
         await locator.press("Tab")
     elif field["kind"] == "select":
-        listed = frame.locator(".el-select-dropdown__item:visible")
-        if await listed.count():
-            await _close_dropdown(locator, listed)        # a click would only close what is open
         await locator.click()
+        option = frame.locator(".el-select-dropdown__item:visible").filter(
+            has_text=re.compile(r"^\s*" + re.escape(value) + r"\s*$"))
         deadline = asyncio.get_running_loop().time() + min(timeout, 10)
-        if field.get("any_listed"):
-            # A template prime (Anhui 2026-11-01 14:49): only the page's own request is wanted, and the
-            # task's option is not in today's list, so the first listed option serves.
-            while await listed.count() == 0 and asyncio.get_running_loop().time() <= deadline:
-                await asyncio.sleep(0.1)
-            value = ((await listed.first.text_content()) or "").strip() if await listed.count() else ""
-            if not value:
-                detail = {"select_label": field.get("label") or field.get("placeholder"), "select_option": None,
-                          "options_listed": await listed.count(), "matches": 0}
-                await _close_dropdown(locator, listed)
-                raise Fault("select_option_missing", "local", detail=detail)
-        option = listed.filter(has_text=re.compile(r"^\s*" + re.escape(value) + r"\s*$"))
         while await option.count() != 1:
             if asyncio.get_running_loop().time() > deadline:
-                detail = {"select_label": field.get("label") or field.get("placeholder"), "select_option": value,
-                          "options_listed": await listed.count(), "matches": await option.count()}
-                await _close_dropdown(locator, listed)
-                raise Fault("select_option_missing", "local", detail=detail)
+                raise Fault("select_option_missing", "local")
             await asyncio.sleep(0.1)
-        # Some inputs show the chosen option's value, not its text (Anhui 6d80, an internal unit ID).
-        own_value = await option.evaluate(_OPTION_VALUE_JS)
         await option.click()
     else:
         raise Fault("form_field_kind_unknown", "local")
     await settled(frame, timeout)
-    loop = asyncio.get_running_loop()
-    commit = loop.time() + min(timeout, 3)
-    while (current := await locator.input_value()) not in (value, own_value):
-        if loop.time() > commit:
-            raise Fault("form_value_not_committed", "local", detail={
-                "field": field.get("label") or field.get("placeholder"), "wanted": value, "got": current})
-        await asyncio.sleep(0.1)
-
-
-_OPTION_ITEMS_JS = """items => items.map(e => {
-  const vm = e.__vue__, value = vm ? vm.value : undefined;
-  return {label: e.textContent.trim(), value_type: typeof value,
-          value: (typeof value === 'string' || (typeof value === 'number' && isFinite(value))) ? value : null};
-})"""
-
-
-# The select's model value (ElSelect's own, where there is one) and the input's text: both must be back.
-_SELECT_STATE_JS = """el => {
-  for (let n = el; n; n = n.parentElement) {
-    const vm = n.__vue__;
-    if (vm && vm.$options && vm.$options.name === 'ElSelect')
-      return JSON.stringify([vm.value === undefined ? null : vm.value, el.value]);
-  }
-  return JSON.stringify([null, el.value]);
-}"""
-
-
-async def select_options(frame, field: dict, timeout: float) -> list[dict]:
-    """The options of one labelled select as the page lists them (text, value), read without choosing one.
-
-    As the Anhui legacy single-selector discovery: open the dropdown, read
-    every item's text and its ElOption value, close it with Escape. Its value
-    may end as one of the listed options; anything else fails the read.
-    """
-    locator = await _field(frame, field)
-    # The date just set may make the page reload this select's options and reset its default
-    # (Anhui 2026-11-01 12:31, five reports): read only once its state has held for a second.
-    before = await _stable_state(locator, hold=1.0, limit=5.0)
-    await locator.click()
-    items = frame.locator(".el-select-dropdown__item:visible")
-    deadline = asyncio.get_running_loop().time() + min(timeout, 10)
-    while await items.count() == 0:
-        if asyncio.get_running_loop().time() > deadline:
-            raise Fault("select_options_missing", "local")
-        await asyncio.sleep(0.1)
-    found = await items.evaluate_all(_OPTION_ITEMS_JS)
-    await locator.press("Escape")
-    # A filterable ElSelect shows nothing while open and puts its label back a tick after
-    # closing (Anhui 2026-11-01 11:31): read again until value and text are back (3 s).
-    settle = asyncio.get_running_loop().time() + 3
-    while await items.count() or (after := await locator.evaluate(_SELECT_STATE_JS)) != before:
-        if asyncio.get_running_loop().time() > settle:
-            break
-        await asyncio.sleep(0.1)
-    else:
-        return found
-    if await items.count():
-        raise Fault("select_dropdown_not_closed", "local")
-    # As the legacy single-selector discovery (selector_inventory, allow_single_root_model_change):
-    # the text alone may differ, and the opened select may have taken exactly one of the options
-    # it lists (Anhui 12:31: five reports pick one when opened). Nothing is queried either way.
-    old_model, new_model = json.loads(before)[0], json.loads(after)[0]
-    if old_model == new_model or sum(o.get("value") == new_model for o in found) == 1:
-        return found
-    raise Fault("select_value_changed_by_reading", "local")
-
-
-async def _stable_state(locator, *, hold: float, limit: float) -> str:
-    loop = asyncio.get_running_loop()
-    start = loop.time()
-    state = await locator.evaluate(_SELECT_STATE_JS)
-    since = start
-    while loop.time() - since < hold:
-        if loop.time() - start > limit:
-            raise Fault("select_value_unsettled", "local")
-        await asyncio.sleep(0.25)
-        current = await locator.evaluate(_SELECT_STATE_JS)
-        if current != state:
-            state, since = current, loop.time()
-    return state
+    if await locator.input_value() != value:
+        raise Fault("form_value_not_committed", "local")
 
 
 async def button(frame, text: str):

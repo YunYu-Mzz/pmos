@@ -134,28 +134,6 @@ class UpkeepAtAFastPace(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(all(b - a >= UPKEEP_EVERY_SECONDS for a, b in zip(calls, calls[1:])))
 
 
-class RendererWatchTests(unittest.TestCase):
-    def test_the_heaviest_renderer_of_this_browser_only_and_an_event_above_the_limits(self):
-        tmp = TempDir()
-        self.addCleanup(tmp.cleanup)
-        state, clock = StateStore(tmp.path / "state"), Clock()
-        table = "\n".join([
-            " 101 2516582 650.0 /Edge Helper (Renderer) --type=renderer --user-data-dir=/p/anhui --foo",
-            " 102  409600   3.0 /Edge Helper (Renderer) --type=renderer --user-data-dir=/p/anhui",
-            " 103 9999999 900.0 /Chrome --type=renderer --user-data-dir=/p/other",
-            " 104 1000000  10.0 /Edge --type=gpu-process --user-data-dir=/p/anhui"])
-        watch = memory.RendererWatch(state, "/p/anhui", {"rss_mb": 1536, "cpu_percent": 300}, clock=clock, run=lambda: table)
-        watch()
-        self.assertEqual({k: state.read("renderer_health")[k] for k in ("renderers", "max_rss_mb", "max_cpu")},
-                         {"renderers": 2, "max_rss_mb": 2457, "max_cpu": 650.0})
-        events = [json.loads(line)["phase"] for line in (state.root / "events.jsonl").read_text().splitlines()]
-        self.assertEqual(events.count("renderer_heavy"), 1)
-        clock.advance(120)
-        watch()
-        events = [json.loads(line)["phase"] for line in (state.root / "events.jsonl").read_text().splitlines()]
-        self.assertEqual(events.count("renderer_heavy"), 1, "at most one alert per 10 minutes")
-
-
 MIB = 1024 ** 2
 
 

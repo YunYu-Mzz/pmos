@@ -17,10 +17,6 @@
     "call": "initData",
     "set": {
       "queryParam.mdate": "{date}"
-    },
-    "site_menu": {
-      "source": "lnsnxh_ycqjg",
-      "route": "/pxf-dif-settlement-outnetpub/pdbln/report/PdblnReport026"
     }
   },
   "response": {
@@ -29,38 +25,13 @@
   "source": {
     "legacy": "lncrawler/sitewide_specs.py",
     "legacy_phase": "dictionary_empty",
-    "options_api": "pdblnReportDic026",
-    "number": "026",
-    "legacy_source": "lnsnxh_ycqjg",
-    "dictionary": {
-      "path": "/px-dif-settlement-infpubquery/pdblnReportController/pdblnReportDic026",
-      "call": "initDataDic",
-      "field": "name",
-      "set": {},
-      "method": "GET"
-    },
-    "note": "its dictionary listed nothing on 2026-11-01, as the legacy's did: given up"
+    "options_api": "pdblnReportDic026"
   },
   "history": [
     {
       "at": "2026-10-23T10:28:32+08:00",
       "event": "migrated_from_legacy",
       "legacy_status": "dictionary_empty"
-    },
-    {
-      "at": "2026-11-01T19:20:00+08:00",
-      "event": "prepared_for_trial",
-      "note": "options first, by read-dictionary"
-    },
-    {
-      "at": "2026-11-01T20:05:00+08:00",
-      "event": "dictionary_method",
-      "note": "r15: the page asked its dictionary by GET and the gate stopped it"
-    },
-    {
-      "at": "2026-11-01T20:25:00+08:00",
-      "event": "given_up",
-      "note": "its dictionary listed nothing on 2026-11-01, as the legacy's did: given up"
     }
   ]
 }

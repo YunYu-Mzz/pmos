@@ -30,8 +30,7 @@ CATEGORIES = ("auth", "permission", "rate_limit", "network", "unknown", "site_da
 
 class Fault(Exception):
     def __init__(self, code: str, category: str, *, http_status: int | None = None,
-                 business_status: str | None = None, unsent: bool = False, detail: dict | None = None,
-                 body: bytes | None = None):
+                 business_status: str | None = None, unsent: bool = False):
         if category not in CATEGORIES:
             raise ValueError("fault_category_invalid")
         super().__init__(code)
@@ -42,10 +41,6 @@ class Fault(Exception):
         # Proven by the transport: no business request of this operation
         # reached the network (the request gate passed none). Consumes nothing.
         self.unsent = unsent
-        # Page diagnostics only (a menu label, a depth, a box size): never values, addresses or tokens.
-        self.detail = detail or {}
-        # What the site answered, for the quarantine only (a report's stage refuses inside the transport): never logged.
-        self.body = body
 
 
 @dataclass(frozen=True)
@@ -53,24 +48,6 @@ class Decision:
     scope: str            # "dataset" or "province"
     keepalive: bool       # may the session keeper keep the login alive meanwhile
     dataset_status: str | None = None   # new spec status for dataset-scoped faults
-
-
-class DriverLost(RuntimeError):
-    """The browser driver or its connection is gone (Anhui 2026-10-31: a late CDP reply killed Playwright).
-
-    Every further call would fail at once and settle item after item as
-    unknown, so the worker records it and exits for its supervisor to restart
-    it (no business block); the request in flight stays unknown, never re-sent.
-    """
-
-
-# Playwright's messages once its driver or the browser connection is gone.
-DRIVER_GONE = ("Connection closed", "Target page, context or browser has been closed", "Browser has been closed",
-               "browser has disconnected")
-
-
-def driver_gone(exc: BaseException) -> bool:
-    return any(marker in str(exc) for marker in DRIVER_GONE)
 
 
 def decide(fault: Fault, phase: str, *, permission_scope: str = "province") -> Decision:

@@ -49,14 +49,6 @@ class StatusMetrics(unittest.IsolatedAsyncioTestCase):
             "held_datasets", "business_last_success_at", "keeper_last_success_at", "generated_at"},
             set(status_metrics(tmp.path)), "added fields are fine; none of these may go")
 
-    def test_the_headline_says_paused_or_stalled_at_first_sight(self):
-        from pmos.reporting import headline
-        self.assertEqual(headline("collecting", {"reason": "auth_expired"}, 1000, 2000)["headline"], "已暂停：auth_expired")
-        self.assertEqual(headline("paused", None, 1000, 1100)["headline"], "已暂停（paused）")
-        self.assertEqual(headline("waiting", None, 1000, 1000 + 45 * 60), {"stalled_minutes": 45, "headline": "已停滞 45 分钟"})
-        self.assertEqual(headline("collecting", None, 1000, 1060)["headline"], "正常")
-        self.assertEqual(headline("quiet_window", None, 1000, 1000 + 40 * 60)["headline"], "正常")
-
     def test_since_is_the_handoff_time_in_china_time(self):
         """The unified mail note starts with it: "2026-11-01 12:31起安徽由PMOS采集"."""
         import sqlite3

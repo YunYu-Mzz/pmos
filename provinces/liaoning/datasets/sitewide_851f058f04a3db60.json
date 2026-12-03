@@ -18,10 +18,6 @@
     "set": {
       "tableData": [],
       "queryParam.mdate": "{month}"
-    },
-    "site_menu": {
-      "source": "lnsnxh_sngjsddmkyrlyd",
-      "route": "/pxf-dif-settlement-outnetpub/pdbln/report/PdblnReport065"
     }
   },
   "response": {

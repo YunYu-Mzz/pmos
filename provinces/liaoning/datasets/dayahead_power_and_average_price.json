@@ -5,8 +5,7 @@
   "period": {
     "kind": "day",
     "start": "2026-01-01",
-    "end": "today",
-    "lag_days": 1
+    "end": "today"
   },
   "request": {
     "transport": "component",
@@ -56,16 +55,7 @@
         "queryParam.type": "type"
       }
     },
-    "note": "same component call as the legacy advanced/sitewide browser code",
-    "dictionary": {
-      "path": "/px-dif-settlement-infpubquery/pdblnReportController/pdblnReport012TypeList",
-      "call": "queryTypeList",
-      "field": "type",
-      "set": {
-        "queryParam.date": "{date}",
-        "queryParam.type": null
-      }
-    }
+    "note": "same component call as the legacy advanced/sitewide browser code"
   },
   "history": [
     {

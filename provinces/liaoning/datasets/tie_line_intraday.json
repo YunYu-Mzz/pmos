@@ -1,12 +1,11 @@
 {
   "id": "tie_line_intraday",
   "name": "日内系统间联络线输电曲线预测",
-  "status": "sampled",
+  "status": "candidate",
   "period": {
     "kind": "day",
     "start": "2026-01-01",
-    "end": "today",
-    "lag_days": 2
+    "end": "today"
   },
   "request": {
     "transport": "component",
@@ -17,12 +16,7 @@
     "component": "pdblnReport032",
     "call": "initData",
     "set": {
-      "tableData": [],
       "queryParam.mdate": "{date}"
-    },
-    "site_menu": {
-      "source": "lnsnxh_rnxtjllxqxyc",
-      "route": "/pxf-dif-settlement-outnetpub/pdbln/report/PdblnReport032"
     }
   },
   "response": {
@@ -30,43 +24,13 @@
   },
   "source": {
     "legacy": "lncrawler/power_live.py API_SPECS",
-    "legacy_phase": "pending",
-    "number": "032",
-    "legacy_source": "lnsnxh_rnxtjllxqxyc",
-    "note": "legacy: one sample, empty (AGENTS.md 2026-10-21)",
-    "identity_contract": {
-      "request_data_path": [
-        "set"
-      ],
-      "date_fields": [
-        "queryParam.mdate"
-      ],
-      "dimension_fields": {}
-    },
-    "max_consecutive_empty": 30
+    "legacy_phase": "pending"
   },
   "history": [
     {
       "at": "2026-10-23T10:28:32+08:00",
       "event": "migrated_from_legacy",
       "legacy_status": "pending"
-    },
-    {
-      "at": "2026-11-01T19:20:00+08:00",
-      "event": "prepared_for_trial",
-      "note": "user 2026-11-01: \"都按你建议的来\". Stays a candidate until a sample has an answer."
-    },
-    {
-      "at": "2026-11-01T19:29:03+08:00",
-      "event": "sample_ok",
-      "period": "2026-10-25",
-      "result": "saved",
-      "sha256": "2f72b36ec4a2c4baedfcd23b2fbf46bb4f3c25e85e678bd6c7975943021b373e"
-    },
-    {
-      "at": "2026-11-01T20:05:00+08:00",
-      "event": "empty_limit",
-      "note": "30 empty periods in a row before it pauses: a day report"
     }
   ]
 }

@@ -5,8 +5,7 @@
   "period": {
     "kind": "day",
     "start": "2026-01-01",
-    "end": "today",
-    "lag_days": 1
+    "end": "today"
   },
   "request": {
     "transport": "component",
@@ -20,10 +19,6 @@
       "tableData": [],
       "queryParam.mdate": "{date}",
       "queryParam.name": "{scope[name]}"
-    },
-    "site_menu": {
-      "source": "lnsnxh_rqcqgldydljzs",
-      "route": "/pxf-dif-settlement-outnetpub/pdbln/report/PdblnReport003"
     }
   },
   "response": {
@@ -31,31 +26,7 @@
   },
   "scopes": [
     {
-      "name": "光伏"
-    },
-    {
-      "name": "出清电量总加"
-    },
-    {
-      "name": "地方燃煤"
-    },
-    {
       "name": "市场燃煤"
-    },
-    {
-      "name": "核电"
-    },
-    {
-      "name": "电化学储能"
-    },
-    {
-      "name": "背压"
-    },
-    {
-      "name": "自备"
-    },
-    {
-      "name": "风电"
     }
   ],
   "source": {
@@ -80,16 +51,7 @@
         "queryParam.name": "name"
       }
     },
-    "note": "same component call as the legacy advanced/sitewide browser code",
-    "dictionary": {
-      "path": "/px-dif-settlement-infpubquery/pdblnReportController/pdblnReportDic003",
-      "call": "initDic",
-      "field": "name",
-      "set": {
-        "queryParam.mdate": "{date}",
-        "queryParam.name": null
-      }
-    }
+    "note": "same component call as the legacy advanced/sitewide browser code"
   },
   "history": [
     {

@@ -5,8 +5,7 @@
   "period": {
     "kind": "day",
     "start": "2026-01-01",
-    "end": "today",
-    "lag_days": 2
+    "end": "today"
   },
   "request": {
     "transport": "component",
@@ -19,10 +18,6 @@
     "set": {
       "tableData": [],
       "queryParam.mdate": "{date}"
-    },
-    "site_menu": {
-      "source": "lnsnxh_fzfwscgldycqdljts",
-      "route": "/pxf-dif-settlement-outnetpub/pdbln/report/PdblnReport053"
     }
   },
   "response": {

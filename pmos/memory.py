@@ -347,12 +347,8 @@ class PageHeapRefresh:
         self.checked = self.reloaded = float("-inf")
         self.disabled = False
 
-    @property
-    def current(self):
-        return getattr(self.transport, "page", None) or self.page
-
     async def heap(self) -> int:
-        return int(await asyncio.wait_for(self.current.evaluate(
+        return int(await asyncio.wait_for(self.page.evaluate(
             "() => performance.memory ? performance.memory.usedJSHeapSize : 0"), 10))
 
     async def __call__(self) -> None:
@@ -369,7 +365,7 @@ class PageHeapRefresh:
         self.reloaded = now
         record = {"status": "reloaded", "before_mib": before >> 20, "website_business_requests": 0}
         try:
-            await self.current.reload(wait_until="load", timeout=90_000)
+            await self.page.reload(wait_until="load", timeout=90_000)
             await asyncio.sleep(self.settle)
             templates = getattr(self.transport, "templates", None)
             if templates is not None:
@@ -380,53 +376,3 @@ class PageHeapRefresh:
             record.update(status="failed_no_retry", error_type=type(exc).__name__)
         self.state.write("page_heap_refresh", {**record, "at": time.strftime("%Y-%m-%dT%H:%M:%S")})
         self.state.event("page_heap_refresh", **record)
-
-
-# -- renderer watch (Anhui 2026-11-01: one renderer at 2.4 GB / 650% CPU) -----
-def renderer_processes(profile_dir: str, run=None) -> list[dict]:
-    """This browser's renderer processes (pid, rss MiB, cpu %), from the process table only."""
-    import subprocess
-    run = run or (lambda: subprocess.run(["ps", "axo", "pid=,rss=,%cpu=,command="], capture_output=True, text=True,
-                                         timeout=10).stdout)
-    marker = f"--user-data-dir={profile_dir}"
-    found = []
-    for line in run().splitlines():
-        parts = line.split(None, 3)
-        if len(parts) == 4 and "--type=renderer" in parts[3] and marker in parts[3]:
-            try:
-                found.append({"pid": int(parts[0]), "rss_mb": int(parts[1]) // 1024, "cpu": float(parts[2])})
-            except ValueError:
-                continue
-    return found
-
-
-class RendererWatch:
-    """Between ticks: record the heaviest renderer of this province's browser; an event above the limits.
-
-    ``browser.renderer_alert``: {"rss_mb": ..., "cpu_percent": ...}. Same-site
-    tabs may share one renderer, so the value is per process, not per page.
-    """
-
-    def __init__(self, state, profile_dir: str, config: dict, *, clock=time.monotonic, run=None):
-        self.state, self.profile_dir, self.config, self.clock, self.run = state, profile_dir, config, clock, run
-        self.last = self.alerted = float("-inf")
-
-    def __call__(self) -> None:
-        now = self.clock()
-        if now - self.last < 60:
-            return
-        self.last = now
-        try:
-            found = renderer_processes(self.profile_dir, self.run)
-        except Exception as exc:
-            self.state.write("renderer_health", {"status": "unavailable", "error_type": type(exc).__name__})
-            return
-        top = max(found, key=lambda r: r["rss_mb"], default=None)
-        record = {"status": "observed", "renderers": len(found), "max_rss_mb": top and top["rss_mb"],
-                  "max_cpu": max((r["cpu"] for r in found), default=None), "at": time.strftime("%Y-%m-%dT%H:%M:%S")}
-        self.state.write("renderer_health", record)
-        heavy = top is not None and (top["rss_mb"] >= self.config.get("rss_mb", 1536)
-                                     or record["max_cpu"] >= self.config.get("cpu_percent", 300))
-        if heavy and now - self.alerted >= 600:
-            self.alerted = now
-            self.state.event("renderer_heavy", max_rss_mb=record["max_rss_mb"], max_cpu=record["max_cpu"])

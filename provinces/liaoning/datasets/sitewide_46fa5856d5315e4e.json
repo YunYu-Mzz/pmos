@@ -5,8 +5,7 @@
   "period": {
     "kind": "day",
     "start": "2026-01-01",
-    "end": "today",
-    "lag_days": 2
+    "end": "today"
   },
   "request": {
     "transport": "component",
@@ -20,10 +19,6 @@
       "tableData": [],
       "queryParam.mdate": "{date}",
       "queryParam.name": "{scope[name]}"
-    },
-    "site_menu": {
-      "source": "lnsnxh_xnyzsscl",
-      "route": "/pxf-dif-settlement-outnetpub/pdbln/report/PdblnReport001"
     }
   },
   "response": {
@@ -32,9 +27,6 @@
   "scopes": [
     {
       "name": "光伏总实时出力"
-    },
-    {
-      "name": "风电总实时出力"
     }
   ],
   "source": {
@@ -59,16 +51,7 @@
         "queryParam.name": "name"
       }
     },
-    "note": "same component call as the legacy advanced/sitewide browser code",
-    "dictionary": {
-      "path": "/px-dif-settlement-infpubquery/pdblnReportController/pdblnReportDic001",
-      "call": "initDic",
-      "field": "name",
-      "set": {
-        "queryParam.mdate": "{date}",
-        "queryParam.name": null
-      }
-    }
+    "note": "same component call as the legacy advanced/sitewide browser code"
   },
   "history": [
     {

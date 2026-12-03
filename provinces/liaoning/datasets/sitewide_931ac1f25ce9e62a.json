@@ -5,8 +5,7 @@
   "period": {
     "kind": "day",
     "start": "2026-01-01",
-    "end": "today",
-    "lag_days": 2
+    "end": "today"
   },
   "request": {
     "transport": "component",
@@ -20,34 +19,12 @@
       "tableData": [],
       "queryParam.mdate": "{date}",
       "queryParam.name": "{scope[name]}"
-    },
-    "site_menu": {
-      "source": "lnsnxh_zytdsjsdqk",
-      "route": "/pxf-dif-settlement-outnetpub/pdbln/report/PdblnReport030"
     }
   },
   "response": {
     "kind": "json"
   },
   "scopes": [
-    {
-      "name": "伊穆直流通道"
-    },
-    {
-      "name": "梨安丰徐通道"
-    },
-    {
-      "name": "科沙科阜通道"
-    },
-    {
-      "name": "科沙科阜金阜通道"
-    },
-    {
-      "name": "蒲梨丰徐通道"
-    },
-    {
-      "name": "青燕青北通道"
-    },
     {
       "name": "高岭直流通道"
     }
@@ -74,16 +51,7 @@
         "queryParam.name": "name"
       }
     },
-    "note": "same component call as the legacy advanced/sitewide browser code",
-    "dictionary": {
-      "path": "/px-dif-settlement-infpubquery/pdblnReportController/pdblnReportDic030",
-      "call": "initDataDic",
-      "field": "name",
-      "set": {
-        "queryParam.mdate": "{date}",
-        "queryParam.name": null
-      }
-    }
+    "note": "same component call as the legacy advanced/sitewide browser code"
   },
   "history": [
     {

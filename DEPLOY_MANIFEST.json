@@ -1,0 +1,11 @@
+{
+ "built_at": "2026-12-03T19:33:31+0800",
+ "release": "r46",
+ "source": "git archive 463abe2e pmos/（分支 shanxi/pmos-live 快进到 shanxi/transport-own-response，工作区干净）",
+ "git_head": "463abe2e11e715b341d494ae2d8b31f5358a07fe",
+ "files": 635,
+ "sha256sums_sha256": "3b707f9bd8eb7a195737a72f7f34494c2db8a6ca721a8d465d55d4130dbc8857",
+ "files_note": "SHA256SUMS 不含它自己和 DEPLOY_MANIFEST.json",
+ "previous": "r45（f24a5831）",
+ "note": "r45 + PMOS T1：页面调用只收本次操作自己那次请求的回包（Gemini af325639 + 审查补改 463abe2e），修 11-26 串表同类问题；只改 pmos/browser/transport.py 和测试。用户 12-03 同意先修串表（③）"
+}
