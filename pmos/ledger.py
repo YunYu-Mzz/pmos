@@ -16,18 +16,13 @@ from typing import Iterable
 
 # deferred: answered "not yet published"; pending again on the next day.
 TASK_STATUSES = ("pending", "saved", "empty", "skipped", "failed", "deferred")
-ATTEMPT_KINDS = ("collect", "sample", "keepalive", "probe", "observe", "watch")
+ATTEMPT_KINDS = ("collect", "sample", "keepalive", "probe")
 # ``not_sent``: provably never reached the network; it consumes no identity.
-OUTCOMES = ("pending", "success", "empty", "failed", "unknown", "not_sent", "local_transition")
+OUTCOMES = ("pending", "success", "empty", "failed", "unknown", "not_sent")
 # Kinds that the site counts as user activity (they renew the login).
-BUSINESS_KINDS = ("collect", "sample", "keepalive", "observe", "watch")
-# Kinds charged to the collection budget (hour/day caps): a Shanxi watch is one (r43); an observe is charged below.
-BUDGET_KINDS = ("collect", "sample", "watch")
-# An item settled for meeting an identity already asked: nothing was sent for it.
-CONSUMED_REFUSAL = "isolated:consumed_identity_requires_review"
-# A report's stage answered, and not what the stage answers: the site saw the request, nothing was saved.
-STAGE_FAILURES = ("finereport_report_structure_changed", "finereport_parameter_result_changed")
-CHARGED_KINDS = (*BUDGET_KINDS, "observe")
+BUSINESS_KINDS = ("collect", "sample", "keepalive")
+# Kinds charged to the collection budget (hour/day caps).
+BUDGET_KINDS = ("collect", "sample")
 # Page-menu failures raised before any report frame opened (ui.select_menu, ui.select_options).
 NAVIGATION_CODES = frozenset({"menu_navigation_timeout", "menu_label_not_unique", "menu_control_changed",
                               "menu_label_not_visible", "menu_path_ambiguous", "select_options_missing",
@@ -82,10 +77,6 @@ CREATE TABLE IF NOT EXISTS file_tombstones(
 CREATE TABLE IF NOT EXISTS handoff_extensions(
   id INTEGER PRIMARY KEY AUTOINCREMENT,added_budget INTEGER NOT NULL,approval TEXT NOT NULL,
   receipt_sha256 TEXT NOT NULL,granted_at REAL NOT NULL);
-CREATE TABLE IF NOT EXISTS handoff_budget_policies(
-  id INTEGER PRIMARY KEY AUTOINCREMENT,mode TEXT NOT NULL CHECK(mode='unlimited'),
-  phase TEXT NOT NULL,approval TEXT NOT NULL,receipt_sha256 TEXT NOT NULL,granted_at REAL NOT NULL,
-  UNIQUE(receipt_sha256,phase));
 CREATE TABLE IF NOT EXISTS owner_handoff(
   singleton INTEGER PRIMARY KEY CHECK(singleton=1),receipt_json TEXT NOT NULL,
   receipt_sha256 TEXT NOT NULL,granted_at REAL NOT NULL);
@@ -330,9 +321,7 @@ class Ledger:
         return result
 
     # -- attempts ---------------------------------------------------------
-    def begin(self, kind: str, dataset: str | None = None, period: str | None = None, scope: str = "", *, identity=None, watch_authorized=False) -> int:
-        if kind == "watch" and not watch_authorized:
-            raise ValueError("publication_watch_not_authorized")
+    def begin(self, kind: str, dataset: str | None = None, period: str | None = None, scope: str = "", *, identity=None) -> int:
         if kind not in ATTEMPT_KINDS:
             raise ValueError("attempt_kind_invalid")
         from .contracts import canonical
@@ -344,36 +333,29 @@ class Ledger:
                 # Same transaction as the attempt: no race past the gate or budget.
                 raise ValueError(blocker)
             handoff = self.handoff()
-            if handoff is not None and dataset is not None and kind in CHARGED_KINDS and dataset not in handoff["scope"]:
+            if handoff is not None and dataset is not None and kind in BUDGET_KINDS and dataset not in handoff["scope"]:
                 raise ValueError("dataset_outside_handoff_scope")
             if identity:
                 owner = self.db.execute("SELECT province,account_alias FROM migration_owner WHERE singleton=1").fetchone()
                 if owner and tuple(owner) != (identity.province, identity.account_alias):
                     raise ValueError("ledger_province_account_mismatch")
                 self.db.execute("INSERT OR IGNORE INTO migration_owner VALUES(1,?,?)", (identity.province, identity.account_alias))
-            if identity and kind in ("collect", "sample") and self.consumed_identity(identity.key):
+            if identity and kind in BUDGET_KINDS and self.consumed_identity(identity.key):
                 raise ValueError("business_identity_already_consumed")
-            if identity and kind in ("collect", "sample") and identity.file_key and self.consumed_file(identity.file_key):
+            if identity and kind in BUDGET_KINDS and identity.file_key and self.consumed_file(identity.file_key):
                 raise ValueError("business_file_already_consumed")
-            if kind == "observe" and (identity is None or self.db.execute(
-                    "SELECT 1 FROM attempt_identities i JOIN attempts a ON a.id=i.attempt_id "
-                    "WHERE i.identity_key=? AND a.kind='observe' AND a.outcome!='not_sent' LIMIT 1", (identity.key,)).fetchone()):
-                raise ValueError("observation_round_already_consumed_or_identity_missing")
             cursor = self.db.execute("INSERT INTO attempts(kind,dataset,period,scope,started_at) VALUES(?,?,?,?,?)",
                                      (kind, dataset, period, scope, self.clock()))
             attempt = int(cursor.lastrowid)
             if identity:
                 self.db.execute("INSERT INTO attempt_identities VALUES(?,?,?)", (attempt, identity.key, document))
                 if kind in BUDGET_KINDS and identity.file_key:
-                    self.claim_file(identity.file_key, identity.key, attempt)
+                    self.db.execute("INSERT INTO file_tombstones VALUES(?,?,?)", (identity.file_key, identity.key, f"attempt:{attempt}"))
             self.db.execute("COMMIT")
             return attempt
         except BaseException:
             self.db.execute("ROLLBACK")
             raise
-
-    def claim_file(self, file_key, identity_key, attempt):
-        self.db.execute("INSERT INTO file_tombstones VALUES(?,?,?)", (file_key, identity_key, f"attempt:{attempt}"))
 
     def consumed_identity(self, identity_key: str) -> bool:
         return bool(self.db.execute("SELECT 1 FROM attempt_identities i JOIN attempts a ON a.id=i.attempt_id"
@@ -381,14 +363,6 @@ class Ledger:
             " AND a.id NOT IN (SELECT attempt_id FROM released_attempts) LIMIT 1",
             (identity_key,)).fetchone()
             or self.db.execute("SELECT 1 FROM legacy_records WHERE identity_key=? AND consumed=1 LIMIT 1", (identity_key,)).fetchone())
-
-    def sample_outcome(self, identity_key: str) -> str | None:
-        """How an adaptation sample of this very identity ended, if one was asked and not released."""
-        row = self.db.execute("SELECT a.outcome FROM attempt_identities i JOIN attempts a ON a.id=i.attempt_id"
-                              " WHERE i.identity_key=? AND a.kind='sample'"
-                              " AND a.id NOT IN (SELECT attempt_id FROM released_attempts) ORDER BY a.id DESC LIMIT 1",
-                              (identity_key,)).fetchone()
-        return row[0] if row else None
 
     def has_legacy_shadow(self) -> bool:
         return self.db.execute("SELECT 1 FROM migration_sources LIMIT 1").fetchone() is not None
@@ -482,9 +456,6 @@ class Ledger:
                     (source_id, snapshot_sha256, key, identity.key, canonical(identity.document()).decode(),
                      (states or {}).get(key, "saved"), digest))
                 added += cursor.rowcount
-                if identity.file_key:
-                    self.db.execute("INSERT OR IGNORE INTO file_tombstones VALUES(?,?,?)",
-                                    (identity.file_key, identity.key, source_id + ":" + snapshot_sha256))
             self.db.execute("INSERT INTO migration_sources(source_id,snapshot_sha256,rows_sha256) VALUES(?,?,?)",
                             (source_id, snapshot_sha256, digest))
             self.db.execute("INSERT INTO late_legacy_imports VALUES(?,?,?,?,?)",
@@ -543,7 +514,7 @@ class Ledger:
             raise ValueError("handoff_receipt_fields_invalid")
         reject_secrets(receipt)
         budget = receipt["request_budget"]
-        if budget is not None and (type(budget) is not int or not 1 <= budget <= 1000):
+        if type(budget) is not int or not 1 <= budget <= 1000:
             raise ValueError("handoff_request_budget_invalid")
         if not isinstance(receipt["scope"], list) or not receipt["scope"] or \
                 not all(isinstance(d, str) and d for d in receipt["scope"]) or len(set(receipt["scope"])) != len(receipt["scope"]):
@@ -585,56 +556,18 @@ class Ledger:
         handoff = self.handoff()
         if self.has_legacy_shadow() and handoff is None:
             return "legacy_shadow_requires_owner_handoff"
-        budget = self.request_budget()
-        if handoff is not None and budget is not None and self.attempts_since_handoff() >= budget:
+        if handoff is not None and self.attempts_since_handoff() >= self.request_budget():
             return "handoff_request_budget_exhausted"
         return None
 
-    def request_budget(self) -> int | None:
-        """The handoff's budget plus extensions, or ``None`` for reviewed unlimited mode."""
-        handoff = self.db.execute("SELECT receipt_json,receipt_sha256 FROM owner_handoff").fetchone()
+    def request_budget(self) -> int:
+        """The handoff's budget plus every approved extension."""
+        handoff = self.db.execute("SELECT receipt_json FROM owner_handoff").fetchone()
         if handoff is None:
             return 0
         import json
-        if self.db.execute("SELECT 1 FROM handoff_budget_policies WHERE receipt_sha256=? AND mode='unlimited'",
-                           (handoff["receipt_sha256"],)).fetchone():
-            return None
-        budget = json.loads(handoff["receipt_json"])["request_budget"]
-        if budget is None:
-            return None
         added = self.db.execute("SELECT COALESCE(SUM(added_budget), 0) FROM handoff_extensions").fetchone()[0]
-        return budget + added
-
-    def unlimit_handoff(self, phase: str, approval: str) -> dict:
-        """Append a reviewed unlimited phase to this ledger without rewriting its history.
-
-        This removes only the cumulative request-count stop. Request identities,
-        owner scope, pacing, authentication and operator stops are unchanged.
-        """
-        if not isinstance(phase, str) or not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9_.-]{0,127}", phase):
-            raise ValueError("handoff_budget_phase_invalid")
-        if not isinstance(approval, str) or not approval.strip():
-            raise ValueError("handoff_budget_approval_required")
-        self.db.execute("BEGIN IMMEDIATE")
-        try:
-            row = self.db.execute("SELECT receipt_sha256 FROM owner_handoff").fetchone()
-            if row is None:
-                raise ValueError("handoff_budget_requires_a_handoff")
-            prior = self.db.execute("SELECT * FROM handoff_budget_policies WHERE receipt_sha256=? AND phase=?",
-                                    (row["receipt_sha256"], phase)).fetchone()
-            if prior is not None and (prior["approval"] != approval or prior["mode"] != "unlimited"):
-                raise ValueError("handoff_budget_phase_already_granted")
-            if prior is None:
-                self.db.execute("INSERT INTO handoff_budget_policies(mode,phase,approval,receipt_sha256,granted_at)"
-                                " VALUES('unlimited',?,?,?,?)", (phase, approval, row["receipt_sha256"], self.clock()))
-            self.db.execute("COMMIT")
-        except BaseException:
-            self.db.execute("ROLLBACK")
-            raise
-        return {"request_budget": self.request_budget(), "used": self.attempts_since_handoff(),
-                "phase": phase, "mode": "unlimited", "receipt_sha256": row["receipt_sha256"],
-                "already_recorded": prior is not None}
-
+        return json.loads(handoff["receipt_json"])["request_budget"] + added
 
     def extend_handoff(self, added_budget: int, approval: str) -> dict:
         """Record a user-approved budget extension; the receipt itself never changes."""
@@ -647,8 +580,6 @@ class Ledger:
             row = self.db.execute("SELECT receipt_sha256 FROM owner_handoff").fetchone()
             if row is None:
                 raise ValueError("handoff_extension_requires_a_handoff")
-            if self.request_budget() is None:
-                raise ValueError("handoff_unlimited_no_extension_needed")
             self.db.execute("INSERT INTO handoff_extensions(added_budget,approval,receipt_sha256,granted_at)"
                             " VALUES(?,?,?,?)", (added_budget, approval, row["receipt_sha256"], self.clock()))
             self.db.execute("COMMIT")
@@ -812,37 +743,6 @@ class Ledger:
             raise
         return reopened
 
-    def release_interrupted(self, attempt: int, approval: str) -> tuple:
-        """User-approved: an answer lost when the worker itself was stopped may be asked once more.
-
-        Liaoning 2026-11-01 16:21: ``systemctl stop`` also killed the Playwright driver, so a 0.4 s query waited
-        out its 45 s and was recorded unknown / network_error, with no HTTP status. Whether the site saw it cannot
-        be proven, so it was never ``not_sent``: the attempt keeps its outcome in the history and only stops
-        consuming its item, which is pending again (also if it was already isolated for it).
-        """
-        if not isinstance(approval, str) or not approval.strip():
-            raise ValueError("release_approval_required")
-        self.db.execute("BEGIN IMMEDIATE")
-        try:
-            row = self.db.execute("SELECT * FROM attempts WHERE id=?", (attempt,)).fetchone()
-            if (row is None or row["kind"] != "collect" or row["outcome"] != "unknown" or row["http_status"] is not None
-                    or row["business_status"] is not None or row["reason"] not in ("network_error", "driver_lost", "interrupted")):
-                raise ValueError(f"attempt_{attempt}_is_not_an_interrupted_answer")
-            if self.db.execute("SELECT 1 FROM released_attempts WHERE attempt_id=?", (attempt,)).fetchone():
-                raise ValueError(f"attempt_{attempt}_already_released")
-            task = self.db.execute("SELECT status, reason FROM tasks WHERE dataset=? AND period=? AND scope=?",
-                                   (row["dataset"], row["period"], row["scope"])).fetchone()
-            if task is None or task["status"] not in ("pending", "failed"):
-                raise ValueError(f"attempt_{attempt}_task_is_settled")
-            self.db.execute("INSERT INTO released_attempts VALUES(?,?,?)", (attempt, approval, self.clock()))
-            self.db.execute("UPDATE tasks SET status='pending', reason=?, updated_at=? WHERE dataset=? AND period=? AND scope=?",
-                            (f"released_interrupted:{attempt}", self.clock(), row["dataset"], row["period"], row["scope"]))
-            self.db.execute("COMMIT")
-        except BaseException:
-            self.db.execute("ROLLBACK")
-            raise
-        return (attempt, row["dataset"], row["period"], row["scope"])
-
     def release_auth_expired(self, attempts: list[int], approval: str) -> list[tuple]:
         """User-approved: an answer that said the login had expired carried no data; its item is pending again.
 
@@ -881,84 +781,6 @@ class Ledger:
             self.db.execute("ROLLBACK")
             raise
         return reopened
-
-    def release_sample(self, attempt: int, approval: str) -> tuple:
-        """User-approved: a sample PMOS itself could not keep (a report of several pages, before paging) may be asked once more.
-
-        Liaoning r18 2026-11-01: 实时断面's 10-25 answered page 1 and was refused for having more. The site answered, so it
-        was never ``not_sent``: the attempt keeps its outcome and only stops consuming its identity. Only this reason.
-        An item already settled for meeting that identity (r19 00:12) is pending again.
-        """
-        if not isinstance(approval, str) or not approval.strip():
-            raise ValueError("release_approval_required")
-        self.db.execute("BEGIN IMMEDIATE")
-        try:
-            row = self.db.execute("SELECT * FROM attempts WHERE id=?", (attempt,)).fetchone()
-            if row is None or row["kind"] != "sample" or row["outcome"] != "failed" or row["reason"] != "finereport_table_more_pages":
-                raise ValueError(f"attempt_{attempt}_is_not_a_refused_sample")
-            if self.db.execute("SELECT 1 FROM released_attempts WHERE attempt_id=?", (attempt,)).fetchone():
-                raise ValueError(f"attempt_{attempt}_already_released")
-            self.db.execute("INSERT INTO released_attempts VALUES(?,?,?)", (attempt, approval, self.clock()))
-            self.db.execute("UPDATE tasks SET status='pending', reason=?, updated_at=? WHERE dataset=? AND period=? AND scope=?"
-                            " AND status='failed' AND reason=?",
-                            (f"released_sample:{attempt}", self.clock(), row["dataset"], row["period"], row["scope"], CONSUMED_REFUSAL))
-            self.db.execute("COMMIT")
-        except BaseException:
-            self.db.execute("ROLLBACK")
-            raise
-        return (attempt, row["dataset"], row["period"], row["scope"])
-
-    def reopen_refused(self, dataset: str, period: str, scope: str, approval: str) -> None:
-        """User-approved: an item that failed only for meeting a consumed identity, once nothing consumes it any more.
-
-        Liaoning 2026-11-02: 实时断面's 10-25 was settled failed at 00:12, its sample was released after that, and no
-        command could put the item back. Nothing was asked for this reason, so the release of the identity is what counts.
-        """
-        if not isinstance(approval, str) or not approval.strip():
-            raise ValueError("reopen_approval_required")
-        self.db.execute("BEGIN IMMEDIATE")
-        try:
-            task = self.db.execute("SELECT status, reason FROM tasks WHERE dataset=? AND period=? AND scope=?",
-                                   (dataset, period, scope)).fetchone()
-            if task is None or task["status"] != "failed" or task["reason"] != CONSUMED_REFUSAL:
-                raise ValueError("task_did_not_fail_for_a_consumed_identity")
-            if self.consumed(dataset, period, scope):
-                raise ValueError("identity_still_consumed")
-            self.db.execute("UPDATE tasks SET status='pending', reason=?, updated_at=? WHERE dataset=? AND period=? AND scope=?",
-                            ("reopened_after_release", self.clock(), dataset, period, scope))
-            self.db.execute("COMMIT")
-        except BaseException:
-            self.db.execute("ROLLBACK")
-            raise
-
-    def release_stage_failure(self, attempt: int, approval: str) -> tuple:
-        """User-approved: one item of a report whose stage answered something else may be asked once more.
-
-        Liaoning r20 2026-11-02 00:29: the 222nd of 日前容量 answered no report at load_content, the five before it
-        were fine. Nothing was saved: the attempt keeps its outcome in the history and only stops consuming its item,
-        which is pending again.
-        """
-        if not isinstance(approval, str) or not approval.strip():
-            raise ValueError("release_approval_required")
-        self.db.execute("BEGIN IMMEDIATE")
-        try:
-            row = self.db.execute("SELECT * FROM attempts WHERE id=?", (attempt,)).fetchone()
-            if row is None or row["kind"] != "collect" or row["outcome"] != "failed" or row["reason"] not in STAGE_FAILURES:
-                raise ValueError(f"attempt_{attempt}_is_not_a_stage_failure")
-            if self.db.execute("SELECT 1 FROM released_attempts WHERE attempt_id=?", (attempt,)).fetchone():
-                raise ValueError(f"attempt_{attempt}_already_released")
-            task = self.db.execute("SELECT status, reason FROM tasks WHERE dataset=? AND period=? AND scope=?",
-                                   (row["dataset"], row["period"], row["scope"])).fetchone()
-            if task is None or task["status"] != "failed" or task["reason"] != f"isolated:{row['reason']}":
-                raise ValueError(f"attempt_{attempt}_task_is_not_isolated_for_it")
-            self.db.execute("INSERT INTO released_attempts VALUES(?,?,?)", (attempt, approval, self.clock()))
-            self.db.execute("UPDATE tasks SET status='pending', reason=?, updated_at=? WHERE dataset=? AND period=? AND scope=?",
-                            (f"released_stage_failure:{attempt}", self.clock(), row["dataset"], row["period"], row["scope"]))
-            self.db.execute("COMMIT")
-        except BaseException:
-            self.db.execute("ROLLBACK")
-            raise
-        return (attempt, row["dataset"], row["period"], row["scope"])
 
     def release_early(self, attempt: int, approval: str) -> tuple:
         """User-approved: an answer saved before its day was published (a partial or empty day) stops
@@ -1053,10 +875,10 @@ class Ledger:
         return self.db.execute("SELECT * FROM attempts WHERE kind=? ORDER BY id DESC LIMIT 1", (kind,)).fetchone()
 
     def budget_starts(self, since: float) -> list[float]:
-        marks = ",".join("?" * len(CHARGED_KINDS))
+        marks = ",".join("?" * len(BUDGET_KINDS))
         return [row["started_at"] for row in self.db.execute(
             f"SELECT started_at FROM attempts WHERE kind IN ({marks}) AND started_at>=? ORDER BY started_at",
-            (*CHARGED_KINDS, since))]
+            (*BUDGET_KINDS, since))]
 
     def counts(self, since: float) -> dict[str, int]:
         return {row["kind"]: row["n"] for row in self.db.execute(

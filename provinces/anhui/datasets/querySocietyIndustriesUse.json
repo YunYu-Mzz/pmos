@@ -7,7 +7,7 @@
   },
   "request": {
     "transport": "ui",
-    "frame": "/pxf-phdah-settlement-oinfpubgrid/#/pxf-phdah-settlement-oinfpubgrid/spotGoods/spotGoods?infoCode=",
+    "frame": "#/pxf-settlement-outnetpub/columnHomeLeftMenuNew",
     "menu": [
       "电网概况",
       "全社会及分产业用电量信息"
@@ -70,7 +70,7 @@
     ],
     "download": {
       "transport": "ui",
-      "frame": "/pxf-phdah-settlement-oinfpubgrid/#/pxf-phdah-settlement-oinfpubgrid/spotGoods/spotGoods?infoCode=",
+      "frame": "#/pxf-settlement-outnetpub/columnHomeLeftMenuNew",
       "menu": [
         "电网概况",
         "全社会及分产业用电量信息"

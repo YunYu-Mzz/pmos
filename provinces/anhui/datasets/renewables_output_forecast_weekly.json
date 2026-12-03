@@ -1,0 +1,45 @@
+{
+ "id": "renewables_output_forecast_weekly",
+ "name": "中长期市场 → 市场预测信息 → 新能源总出力预测(周)",
+ "status": "candidate",
+ "period": {
+  "kind": "day",
+  "start": "2026-01-01",
+  "end": "today",
+  "lag_days": 1
+ },
+ "request": {
+  "transport": "ui",
+  "frame": "infoCode=XNYZCLYCZ",
+  "menu": [
+   "中长期市场",
+   "市场预测信息",
+   "新能源总出力预测(周)"
+  ],
+  "action": "query",
+  "path": "/px-contract-extranet-daypart/queryPlatform/execute",
+  "fields": [
+   {
+    "kind": "date",
+    "placeholder": "选择日期",
+    "value": "{date}"
+   }
+  ]
+ },
+ "response": {
+  "kind": "json",
+  "data_field": "data"
+ },
+ "source": {
+  "legacy": "renewables_output_forecast_weekly",
+  "note": "A3-07；iframe /spotGoods/fReport?infoCode=XNYZCLYCZ；旧采集 adapters/native_weekly_probe.py",
+  "probe": "11-27 10:33 只读探测（安徽采集会话，监听停着时）：点查询后页面发 /px-contract-extranet-daypart/queryPlatform/execute，HTTP 200，返回结构 data 为 96 条 {dataTime, formatRecord, record}"
+ },
+ "history": [
+  {
+   "at": "2026-11-27T10:50:00+08:00",
+   "event": "written_from_probe",
+   "reason": "安徽空白字段纳入监听（用户原话“让安徽采集会话改改完让监听主对话上线”）"
+  }
+ ]
+}

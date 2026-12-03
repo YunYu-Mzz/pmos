@@ -16,16 +16,6 @@
         "kind": "date",
         "placeholder": "选择日期",
         "value": "{date}"
-      },
-      {
-        "kind": "select",
-        "label": "数据类型",
-        "value": "电价"
-      },
-      {
-        "kind": "select",
-        "label": "调度单元名称",
-        "value": "山西至简能源科技有限公司"
       }
     ],
     "menu": [
@@ -43,13 +33,23 @@
     "legacy": "powercrawler/daily_reports.py",
     "info_code": "sstjjsddj",
     "value_layout": "time_series",
-    "note": "account-scoped selector"
+    "note": "表单只有日期。",
+    "probe": "2026-11-27 11:42 只读探测（监听停着）：表单只有“日期”（选择日期）一项，和旧采集 daily_reports.py 的注释一致；数据类型、调度单元名称两个下拉框是 10-23 迁移时从日前那张抄来的。"
   },
   "history": [
     {
       "at": "2026-10-23T11:50:14+08:00",
       "event": "migrated_from_legacy",
       "legacy_status": null
+    },
+    {
+      "at": "2026-11-27T11:50:00+08:00",
+      "event": "form_fields_removed",
+      "removed": [
+        "数据类型",
+        "调度单元名称"
+      ],
+      "reason": "监听 11-16 起每次 form_field_changed（按标签找不到下拉框）；表单已变，见 source.probe"
     }
   ]
 }

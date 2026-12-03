@@ -1,0 +1,69 @@
+{
+ "id": "publication_16755ddfdcd3ca05",
+ "name": "现货市场 → 省间现货市场 → 通道可用容量 → 1日内通道可用容量",
+ "status": "candidate",
+ "period": {
+  "kind": "day",
+  "start": "2026-01-01",
+  "end": "today",
+  "lag_days": 1
+ },
+ "request": {
+  "transport": "ui",
+  "frame": "spotGoods/RNTDKYRL",
+  "menu": [
+   "现货市场",
+   "省间现货市场",
+   "通道可用容量",
+   "1日内通道可用容量"
+  ],
+  "action": "query",
+  "path": "/px-contract-extranet-daypart/queryPlatform/execute",
+  "fields": [
+   {
+    "kind": "date",
+    "placeholder": "请选择日期",
+    "value": "{date}"
+   },
+   {
+    "kind": "date",
+    "placeholder": "请选择交易日期",
+    "value": "{date}"
+   },
+   {
+    "kind": "select",
+    "placeholder": "请选择方案号",
+    "value": "",
+    "any_listed": true
+   },
+   {
+    "kind": "select",
+    "placeholder": "请选择通道名称",
+    "value": "",
+    "any_listed": true
+   },
+   {
+    "kind": "select",
+    "placeholder": "请选择数据类型",
+    "value": "",
+    "any_listed": true
+   }
+  ]
+ },
+ "response": {
+  "kind": "json",
+  "data_field": "data"
+ },
+ "source": {
+  "legacy": "publication_16755ddfdcd3ca05（powercrawler/intraday_capacity.py，报表编码 RNTDKYRL）",
+  "note": "只看第一组选项：方案号、通道名称、数据类型各取下拉第一个，够监听判断有没有披露；全选项（11-27 一天 24 个方案号 × 113 个通道 × 2 种数据类型）是大表，正式采集要另按选项展开。",
+  "probe": "11-27 10:45 只读探测：两个日期都设 2026-11-25、三个下拉各选第一个后查询，页面发 POST /px-contract-extranet-daypart/queryPlatform/execute（channel、dataType、date、projectNum、taskId、tradeDate），HTTP 200，data 为 96 条 {mdate, dataTime, record}"
+ },
+ "history": [
+  {
+   "at": "2026-11-27T11:00:00+08:00",
+   "event": "written_from_probe",
+   "reason": "安徽空白字段纳入监听（用户“继续把售电公司结算和通道容量测完”）"
+  }
+ ]
+}

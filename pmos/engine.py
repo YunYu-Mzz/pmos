@@ -22,29 +22,24 @@ import asyncio
 import fcntl
 import inspect
 import os
-import re
 import time
 from collections import Counter
 from dataclasses import dataclass
-from datetime import date, timedelta
-from pathlib import Path
+from datetime import date
 
-from . import periods as _periods
 from .archive import Archive
 from .contracts import TaskIdentity
 from .faults import Decision, DriverLost, Fault, decide, driver_gone
-from .ledger import BUDGET_KINDS, CHARGED_KINDS, Ledger, validate_ledger_path
+from .ledger import BUDGET_KINDS, Ledger, validate_ledger_path
 from .pacing import DAY, wait_seconds
 from .periods import last_day, today
 from .province import Province
-from .spec import DatasetSpec, render
+from .spec import DatasetSpec
 from .state import StateStore
 from .validate import Outcome, Response, evaluate
 from . import period_options
 
 PROBE_RESPONSE = {"kind": "json", "empty_when_no_data": False}
-# A failing answer up to this size is kept in quarantine for review.
-QUARANTINE_MAX_BYTES = 4 * 1024 * 1024
 # Local faults that describe the worker or province, never one item.
 GLOBAL_LOCAL_FAULTS = frozenset({
     "spacing_not_elapsed", "stop_all_requested", "handoff_request_budget_exhausted", "province_blocked",
@@ -77,8 +72,6 @@ PRIME_SCOPE = "template_prime"
 PAGE_FAILURES_TO_STOP = 3
 # Network faults in a row (any reports) before the province stops instead of isolating the item.
 NETWORK_FAULTS_TO_STOP = 3
-# The name Shanxi's publication_watch uses for the same limit.
-NETWORK_STREAK = NETWORK_FAULTS_TO_STOP
 # The page was driven and answered; only a read's own check failed (Anhui 2026-11-01 12:32:
 # three dropdown reads in a row stopped a working page). Not counted as a failing page.
 PAGE_ANSWERED_CODES = frozenset({"select_value_changed_by_reading", "select_text_not_restored", "select_value_unsettled"})
@@ -122,6 +115,10 @@ def enqueue(state: StateStore, command: dict) -> str:
     return command["id"]
 
 
+# A page preflight may take at most this many request timeouts in all (watch 2.74).
+PREFLIGHT_CEILING_FACTOR = 4
+
+
 @dataclass
 class Result:
     outcome: Outcome
@@ -140,7 +137,6 @@ class Engine:
         # Optional memory admission (pmos.memory.Admission): () -> {"allowed", "reasons"}.
         self.admission = None
         self._held_block = None
-        self._network_streak = 0  # timeouts in a row; any answered request resets it
         self._app_cache = None
         self.clock = clock
         self._recycle_checked = float("-inf")
@@ -158,8 +154,6 @@ class Engine:
         self.archive = Archive(self.instance / "original", province.id)
         self.samples = Archive(self.instance / "samples", province.id)
         self.responses = Archive(self.instance / "responses", province.id)
-        # An answer goes to responses/ first (crash review), then to original/: one file, two names.
-        self.archive.link_from = self.responses
         self.quarantine = Archive(self.instance / "quarantine", province.id)
         self.serial = asyncio.Lock()
         self._lock_fd: int | None = None
@@ -187,7 +181,7 @@ class Engine:
 
     # -- one request ------------------------------------------------------
     def spacing_wait(self, kind: str, lane: str | None = None) -> float:
-        charged = kind in CHARGED_KINDS
+        charged = kind in BUDGET_KINDS
         starts = self.ledger.budget_starts(self.clock() - DAY) if charged else None
         return wait_seconds(self.policy, self.clock(), self.ledger.last_response_end(), starts, charged=charged,
                             lane=lane)
@@ -197,9 +191,6 @@ class Engine:
                       lane: str | None = None) -> Result:
         """Send one request if spacing allows; the attempt is durable before sending."""
         async with self.serial:
-            if kind == "watch":
-                from .publication_watch import assert_grant
-                assert_grant(self, dataset, period, scope)
             blocker = self.ledger.dispatch_blocker()
             if blocker == "legacy_shadow_requires_owner_handoff":
                 # Offline compatibility imports never authorize ownership or
@@ -210,38 +201,22 @@ class Engine:
             if self.state.control().get("stop_all"):
                 raise Fault("stop_all_requested", "local")
             handoff = self.ledger.handoff()
-            if handoff and kind in CHARGED_KINDS and dataset not in handoff["scope"]:
+            if handoff and kind in BUDGET_KINDS and dataset not in handoff["scope"]:
                 raise Fault("dataset_outside_handoff_scope", "local")
             if identity is not None:
                 if (identity.province != self.province.id or identity.dataset != dataset
                         or identity.account_alias != self.account_alias):
                     raise Fault("business_identity_context_mismatch", "local")
-                if kind in ("collect", "sample") and self.ledger.consumed_identity(identity.key):
+                if kind in BUDGET_KINDS and self.ledger.consumed_identity(identity.key):
                     raise Fault("consumed_identity_requires_review", "unknown")
-                if kind in ("collect", "sample") and identity.file_key and self.ledger.consumed_file(identity.file_key):
+                if kind in BUDGET_KINDS and identity.file_key and self.ledger.consumed_file(identity.file_key):
                     raise Fault("consumed_file_requires_review", "unknown")
-            if kind == "observe":
-                trial = self.state.read("disclosure_trial", {}) or {}
-                pending = trial.get("pending") or {}
-                if (trial.get("phase") != "requesting" or identity is None
-                        or pending.get("identity_key") != identity.key
-                        or pending.get("dataset") != dataset or pending.get("period") != period
-                        or pending.get("scope", "") != scope
-                        or not identity.operation.startswith("disclosure_observation:")):
-                    raise Fault("observation_purpose_not_reserved", "local", unsent=True)
             block = self.state.blocked()
             if block and (kind not in ("keepalive", "probe") or not block.get("keepalive_allowed")):
                 raise Fault("province_blocked", "local")
             if self.ledger.unsettled():
                 raise Fault("unsettled_attempt", "local")
-            if self.policy.extra.get('preserve_failed_requests') and dataset is not None and period is not None:
-                bad = self.ledger.db.execute(
-                    "SELECT 1 FROM attempts WHERE dataset=? AND period=? AND scope=? AND outcome IN ('failed','unknown','pending') LIMIT 1",
-                    (dataset, period, scope)).fetchone()
-                if bad:
-                    raise Fault('previous_failure_preserved', 'local', unsent=True)
-            # Only a collect or a sample consumes an identity; a Shanxi watch only observes (r43).
-            if kind in ("collect", "sample") and dataset is not None and period is not None and scope != PRIME_SCOPE:
+            if kind in BUDGET_KINDS and dataset is not None and period is not None and scope != PRIME_SCOPE:
                 if self.ledger.consumed(dataset, period, scope):
                     raise Fault("consumed_identity_requires_review", "unknown")
             if self.spacing_wait(kind, lane) > 0:
@@ -253,17 +228,22 @@ class Engine:
             preflight = getattr(self.transport, "preflight", None)
             if preflight is not None and request.get("transport") in ("component", "native"):
                 try:
-                    await preflight(request)
+                    # Bounded as a whole (watch 2.74): a page script that never returns left Liaoning's watch waiting
+                    # from 2026-11-27 11:37 until it was restarted at 11:45, deaf to SIGTERM for 2.5 min. Nothing
+                    # is sent during a preflight, so stopping it is safe.
+                    await asyncio.wait_for(preflight(request),
+                                           self.policy.request_timeout_seconds * PREFLIGHT_CEILING_FACTOR)
                 except Fault as fault:
                     if fault.category not in ("local", "network"):
                         raise
                     # Not sent, nothing consumed: the dataset waits for review.
                     raise Fault("preflight_deferred:" + fault.code, "local") from None
+                except (asyncio.TimeoutError, TimeoutError):
+                    raise Fault("preflight_deferred:preflight_timeout", "local") from None
                 request = {**request, "_preflighted": True}
-            attempt = self.ledger.begin(kind, dataset, period, scope, identity=identity, watch_authorized=(kind == "watch"))
+            attempt = self.ledger.begin(kind, dataset, period, scope, identity=identity)
             try:
-                response = await self.transport.send({"timeout": self.policy.request_timeout_seconds, **request,
-                                                      "_pmos_attempt": attempt})
+                response = await self.transport.send({"timeout": self.policy.request_timeout_seconds, **request})
             except Fault as fault:
                 if (request.get("transport") == "ui" and fault.category == "local" and fault.code not in PAGE_ANSWERED_CODES
                         # A dropdown that lists others, only not this option (an old one): the page works
@@ -275,13 +255,7 @@ class Engine:
                     # stays unconsumed, like a deferred preflight.
                     self.ledger.not_sent(attempt, fault.code)
                 else:
-                    # A report's stage refused the site's answer inside the transport (Liaoning r20 2026-11-02 00:29:
-                    # the row said nothing and the answer was gone): the same record as a refusal in evaluate.
-                    if fault.category == "site_data" and fault.body:
-                        self.quarantine.store(dataset or "response", period or "undated", fault.body,
-                                              ".bin", scope=f"attempt_{attempt}", reason=fault.code)
                     self.ledger.finish(attempt, "unknown" if fault.category == "network" else "failed",
-                                       http_status=fault.http_status if fault.category == "site_data" else None,
                                        reason=fault.code)
                 raise
             except DriverLost:
@@ -294,36 +268,11 @@ class Engine:
                     # block, or the restarted worker would refuse to start (Anhui 02:08).
                     raise DriverLost(str(exc)[:200]) from None
                 raise Fault("transport_exception", "network") from None
-            # An exact-task native coordinator may expand classifications or
-            # finish a local parent without returning a business artifact.
-            # Record the operation; never invent an HTTP response/original.
-            if response.operation and response.operation.get('transition_only') is True:
-                if request.get('transport') != 'native' or response.status != 0 or response.body or response.parts:
-                    self.ledger.finish(attempt, 'failed', reason='invalid_native_transition')
-                    raise Fault('invalid_native_transition', 'local')
-                self.ledger.finish(attempt, 'local_transition', reason=response.operation.get('phase'))
-                self.state.event('native_transition', attempt=attempt, dataset=dataset,
-                                 source_result=response.operation.get('source_result'))
-                return Result(Outcome('empty','.json',detail={'transition_only':True}),response)
-            observation_raw = None
-            if kind == "observe":
-                import hashlib, json
-                raw = response.body
-                observation_raw = self.responses.store(dataset, period, raw or b"{\"raw_body_empty\":true}",
-                    ".bin" if raw else ".json", scope=f"attempt_{attempt}",
-                    acquisition="disclosure_observation", attempt_id=attempt,
-                    body_sha256=hashlib.sha256(raw).hexdigest(), body_size=len(raw),
-                    body_encoding="identity" if raw else "empty_body_metadata",
-                    purpose="disclosure_observation", identity_key=identity.key, http_status=response.status)
             try:
                 outcome = evaluate(response_spec, response)
-                parsed = self.decode_response(response.body) if self.decode_response and kind != "observe" else None
+                parsed = self.decode_response(response.body) if self.decode_response else None
             except Fault as fault:
-                # Keep what the site answered for review, whatever the category
-                # (a non-JSON page of a large listing was otherwise lost: Shanxi
-                # node prices 2026-11-01, json_expected on random pages), and every probe's answer.
-                if response.body and (fault.category == "site_data" or kind == "probe"
-                                      or len(response.body) <= QUARANTINE_MAX_BYTES):
+                if (fault.category == "site_data" or kind == "probe") and response.body:
                     self.quarantine.store(dataset or "response", period or "undated", response.body,
                                           ".bin", scope=f"attempt_{attempt}", reason=fault.code)
                 self.ledger.finish(attempt, "failed", http_status=response.status,
@@ -338,7 +287,6 @@ class Engine:
                 for number, (part, part_outcome) in enumerate(zip(response.parts, outcome.detail["parts"]), 1):
                     self.responses.store(dataset or "response", period or "undated", part.body,
                                          part_outcome.extension, scope=f"attempt_{attempt}.{number}")
-            self._network_streak = 0
             self.ledger.finish(attempt, "empty" if outcome.result == "empty" else "success",
                                http_status=response.status, business_status=outcome.business_status)
             self._network_streak = 0
@@ -350,7 +298,7 @@ class Engine:
                     k: v for k, v in response.operation.items() if k != "blocked_paths"},
                     **({"blocked_paths": ",".join(response.operation["blocked_paths"])}
                        if response.operation.get("blocked_paths") else {}))
-            return Result(outcome, response, record=observation_raw, parsed=parsed)
+            return Result(outcome, response, parsed=parsed)
 
     # -- collection -------------------------------------------------------
     def collection_specs(self) -> list[DatasetSpec]:
@@ -373,14 +321,7 @@ class Engine:
         if self._seeded_on == day:
             return
         # Items deferred as not yet published get their one try of the day.
-        if not self.policy.extra.get('preserve_failed_requests'):
-            self.ledger.reopen_deferred(time.mktime(day.timetuple()))
-        else:
-            # Only an unsent, incomplete calendar period may be reopened.
-            self.ledger.db.execute(
-                "UPDATE tasks SET status='pending',updated_at=? WHERE status='deferred' AND reason='period_not_complete' "
-                "AND NOT EXISTS (SELECT 1 FROM attempts a WHERE a.dataset=tasks.dataset AND a.period=tasks.period "
-                "AND a.scope=tasks.scope AND a.outcome IN ('failed','unknown','pending'))", (self.clock(),))
+        self.ledger.reopen_deferred(time.mktime(day.timetuple()))
         handoff = self.ledger.handoff()
         option_mode = any(period_options.enabled(spec) for spec in self.collection_specs())
         if option_mode or self.ledger.db.execute("SELECT 1 FROM period_options LIMIT 1").fetchone():
@@ -406,13 +347,14 @@ class Engine:
         # task record its legacy_consumed skip.
         extension = handoff["seeding"] == "legacy_pending_only"
         legacy = self.ledger.legacy_periods() if seeded and extension else {}
+        seed_from = self.state.read("seed_from", {}) or {}
         for spec in self.collection_specs():
             if period_options.enabled(spec):
                 continue
             if spec.id not in seeded:
                 continue
-            if spec.period["kind"] == "snapshot" and not spec.period.get("daily") and self.ledger.has_tasks(spec.id):
-                continue  # a registry snapshot is taken once, unless the spec says every day
+            if spec.period["kind"] == "snapshot" and self.ledger.has_tasks(spec.id):
+                continue  # a registry snapshot is taken once, not every day
             done = legacy.get(spec.id, {})
             strict = bool(spec.source.get("skip_legacy_periods"))
             # A period the legacy owner completed (in any operation: its export
@@ -421,10 +363,13 @@ class Engine:
             # ``skip_legacy_periods`` (a changed page size): any legacy record skips it.
             due = [p for p in spec.periods_to_collect(on=day)
                    if p not in done or not (strict or (done[p][0] and not done[p][1]))]
+            if seed_from.get(spec.id):
+                # A user-approved start (Anhui 2026-11-25): the days before it are in the legacy archive's
+                # originals, which this ledger never imported; they are not asked again.
+                due = [p for p in due if p >= seed_from[spec.id]]
             for key, _ in spec.scope_items():
                 self.ledger.seed(spec.id, due, key)
         self._roll_forward_options(seeded, day)
-        self._queue_dictionaries(seeded, day)
         self._seeded_on = day
 
     def _roll_forward_options(self, seeded: set, day) -> None:
@@ -460,82 +405,6 @@ class Engine:
                         and not self.ledger.consumed(spec.id, newest_due, "discover_options")):
                     self.enqueue({"action": "discover_options", "dataset": spec.id, "period": newest_due})
 
-    def _queue_dictionaries(self, seeded: set, day) -> None:
-        """Once a day, each per-option report's dictionary: a new option is told to a person, never seeded by itself.
-
-        Under a spec_periods handoff a new option would be asked for the whole year.
-        """
-        read = self.state.read("dictionary_reads", {}) or {}
-        queued = {(c.get("action"), c.get("dataset")) for c in self.state.read("commands", []) or []}
-        for spec in self.collection_specs():
-            if (spec.source.get("dictionary") and spec.scopes and spec.id in seeded and read.get(spec.id) != day.isoformat()
-                    and ("read_dictionary", spec.id) not in queued):
-                self.enqueue({"action": "read_dictionary", "dataset": spec.id, "day": day.isoformat(),
-                              "period": spec.newest_due(on=day) or (day - timedelta(days=1)).isoformat()})
-
-    async def _read_dictionary(self, spec: DatasetSpec, period: str | None, day: str | None = None) -> dict:
-        """The options a report's own form lists now, by its own dictionary call. Reports them; asks no data.
-
-        Empty is a day not published yet (the legacy lane saw it on recent days): it says nothing about options.
-        """
-        import json
-        config = spec.source.get("dictionary")
-        if not config:
-            raise Fault("dictionary_not_declared", "local", unsent=True)
-        period = period or (today() - timedelta(days=1)).isoformat()
-        request = {key: spec.request[key] for key in ("transport", "frame", "open_url", "site_menu", "component", "match",
-                                                      "prepare", "method") if key in spec.request}
-        request.update(path=config["path"], call=config["call"], args=config.get("args", []),
-                       set=render(config.get("set", {}), _periods.variables("day", period)))
-        if config.get("method"):
-            request["method"] = config["method"]    # 026 and 075 list their options by GET
-        result = await self.request("probe", request, {"kind": "json"}, dataset=spec.id, period=period, scope="dictionary",
-                                    lane=spec.source.get("lane"))
-        # Preserve each date-bound dictionary, including a zero-option answer.
-        # This is metadata evidence, never a new collected data period.
-        attempt = self.ledger.last_attempt("probe")
-        self.samples.store(spec.id, period, result.response.body, ".json",
-            scope=f"dictionary_audit_{attempt['id']}", acquisition="dictionary_audit_native",
-            attempt_id=attempt["id"], http_status=result.response.status,
-            business_status=result.outcome.business_status, request_path=request["path"],
-            request_method=request.get("method", "POST"), native_set=request.get("set", {}),
-            dictionary_field=config["field"], intended_period=period)
-        rows = json.loads(result.response.body).get("data") or []
-        listed = sorted({str(row[config["field"]]) for row in rows if isinstance(row, dict) and row.get(config["field"]) not in (None, "")})
-        known = {str(value) for _, values in spec.scope_items() for value in values.values()}
-        new = [name for name in listed if name not in known] if spec.scopes else []
-        if day:
-            self.state.write("dictionary_reads", {**(self.state.read("dictionary_reads", {}) or {}), spec.id: day})
-        if listed:
-            self.samples.store(spec.id, period, result.response.body, ".json", scope="dictionary", acquisition="dictionary_read")
-            pending = dict(self.state.read("new_options", {}) or {})
-            if new:
-                pending[spec.id] = {"period": period, "new": new[:50], "count": len(new), "at": time.strftime("%Y-%m-%dT%H:%M:%S")}
-            else:
-                pending.pop(spec.id, None)
-            self.state.write("new_options", pending)
-        self.state.event("dictionary_read", dataset=spec.id, period=period, listed=len(listed), new=len(new))
-        return {"dataset": spec.id, "period": period, "listed": len(listed), "new": new[:50], "new_count": len(new),
-                "options": listed if not spec.scopes else None}
-
-    async def _probe_report(self, spec: DatasetSpec) -> dict:
-        """What a report's form asks for (a FineReport mapping and its widgets, a component's query fields). No data request."""
-        import json
-        if spec.request.get("transport") == "finereport":
-            request = {"transport": "finereport", "action": "probe", "site_menu": spec.request["site_menu"], "frame": spec.request["frame"],
-                       "form": spec.request.get("form") or {}}
-        elif spec.request.get("transport") == "component":
-            request = {key: spec.request[key] for key in ("transport", "frame", "open_url", "site_menu", "component", "match", "prepare")
-                       if key in spec.request}
-            request.update(action="inspect", call=spec.request["call"], method="POST", path=spec.request["path"])
-        else:
-            raise Fault("probe_report_transport_unsupported", "local", unsent=True)
-        result = await self.request("probe", request, {"kind": "json"}, dataset=spec.id, scope="probe_report",
-                                    lane=spec.source.get("lane"))
-        found = json.loads(result.response.body)["data"]
-        self.state.event("report_probed", dataset=spec.id, mapped=(found.get("mapping") or {}).get("mapped"))
-        return {"dataset": spec.id, "name": spec.name, **found}
-
     def _cursor_task(self, enabled: list[DatasetSpec]):
         """A paginated task in progress keeps priority until its last page."""
         cursor = self.state.read("page_cursor")
@@ -565,12 +434,6 @@ class Engine:
             task = (self.ledger.next_date_scoped_task(spec.id, newest=spec.newest_due(), oldest=oldest)
                     if period_options.enabled(spec) else
                     self.ledger.next_task([spec.id], newest=spec.newest_due(), oldest=oldest))
-            if self.policy.extra.get('preserve_failed_requests'):
-                # Shanxi r43: an item with a failed, unknown or unsettled attempt stays as it is, never asked again.
-                task = self.ledger.db.execute(
-                    "SELECT * FROM tasks t WHERE dataset=? AND status='pending' AND NOT EXISTS "
-                    "(SELECT 1 FROM attempts a WHERE a.dataset=t.dataset AND a.period=t.period AND a.scope=t.scope "
-                    "AND a.outcome IN ('failed','unknown','pending')) ORDER BY period DESC,scope LIMIT 1", (spec.id,)).fetchone()
             if task is None:
                 continue
             if isinstance(task, dict) and task.get("date_options"):
@@ -680,7 +543,7 @@ class Engine:
             return await self._collect_page(spec, period, scope)
         values = spec.scope_values(scope)
         identity = self.task_identity(spec, period, scope)
-        if self._skip_consumed(spec, period, scope, identity) or self._settle_from_sample(spec, period, scope, identity):
+        if self._skip_consumed(spec, period, scope, identity):
             return None
         request = self._sendable(spec.build(period, values))
         if request is None:
@@ -720,11 +583,7 @@ class Engine:
             streaks = self.state.read("empty_streaks", {})
             streaks[spec.id] = streaks.get(spec.id, 0) + 1
             self.state.write("empty_streaks", streaks)
-            # Explicit source policy: a verified empty response is terminal for
-            # this identity, and does not disable future unissued periods.
-            # Validation, raw retention and all fault protections already ran.
-            if (spec.source.get("empty_response_policy") != "continue"
-                    and streaks[spec.id] >= spec.source.get("max_consecutive_empty", self.policy.max_consecutive_empty)):
+            if streaks[spec.id] >= self.policy.max_consecutive_empty:
                 self.hold_dataset(spec.id, "consecutive_empty_periods", "paused")
         return result
 
@@ -771,23 +630,6 @@ class Engine:
                                 reason="legacy_consumed:" + ",".join(states))
         return True
 
-    def _settle_from_sample(self, spec: DatasetSpec, period: str, scope: str, identity) -> bool:
-        """The period an adaptation sample already asked: its answer is this task's, never a second request."""
-        outcome = self.ledger.sample_outcome(identity.key)
-        if outcome == "empty":
-            self.ledger.settle_task(spec.id, period, "empty", scope=scope, reason="answered_by_sample")
-            return True
-        if outcome != "success":
-            return False
-        kept = [r for r in self.samples.records(spec.id) if r["period"] == period and r.get("scope", "") == scope]
-        if not kept or not self.samples.verify(kept[-1]):
-            return False                      # the dispatch guard then stops it for review
-        body = (self.samples.root / kept[-1]["path"]).read_bytes()
-        record = self.archive.store(spec.id, period, body, Path(kept[-1]["path"]).suffix, scope=scope,
-                                    acquisition="adaptation_sample")
-        self.ledger.settle_task(spec.id, period, "saved", scope=scope, sha256=record["sha256"], reason="answered_by_sample")
-        return True
-
     async def _collect_page(self, spec: DatasetSpec, period: str, scope: str) -> Result:
         """One page of a paginated task; the task settles after its last page."""
         from . import paging
@@ -831,9 +673,8 @@ class Engine:
             self.state.write("page_cursor", cursor)
             return result
         self.state.remove("page_cursor")
-        if spec.documents is not None or spec.period.get("daily"):
-            self.ledger.supersede(spec.id, scope, period, "superseded_by_newer_listing")
         if spec.documents is not None:
+            self.ledger.supersede(spec.id, scope, period, "superseded_by_newer_listing")
             complete = self.state.read("listing_complete", {})
             if spec.id not in complete:
                 # the first listing to reach the real end (early stops need one)
@@ -900,21 +741,9 @@ class Engine:
         identity = self.document_identity(spec, item)
         if self._skip_consumed(spec, period, scope, identity):
             return None
-        try:
-            result = await self.request("collect", spec.build_download(item), response_spec,
-                                        dataset=spec.id, period=period, scope=scope, identity=identity,
-                                        lane=spec.source.get("lane"))
-        except Fault as fault:
-            if fault.code != "empty_file" or not spec.documents.get("empty_file_settles"):
-                raise
-            # The site answered this one file with nothing (Liaoning: three of its July files, on 10-29 and again 11-01).
-            # Never asked again by itself, listed for review; the column's other files and new listings go on.
-            self.ledger.settle_task(spec.id, period, "empty", scope=scope, reason="empty_file")
-            entry = {"dataset": spec.id, "period": period, "scope": scope, "reason": "empty_file", "category": fault.category,
-                     "http_status": fault.http_status, "file": item["attachment"].get("name"), "at": time.strftime("%Y-%m-%dT%H:%M:%S")}
-            self.state.write("isolated_items", (self.state.read("isolated_items", []) or [])[-999:] + [entry])
-            self.state.event("document_empty_file", **{k: v for k, v in entry.items() if v is not None})
-            return None
+        result = await self.request("collect", spec.build_download(item), response_spec,
+                                    dataset=spec.id, period=period, scope=scope, identity=identity,
+                                    lane=spec.source.get("lane"))
         if result.outcome.result != "saved":
             self.ledger.settle_task(spec.id, period, "empty", scope=scope, reason="verified_empty_response")
             return result
@@ -928,7 +757,11 @@ class Engine:
         return task_identity(self.province.id, self.account_alias, spec, period, scope, page=page)
 
     def document_identity(self, spec: DatasetSpec, item: dict) -> TaskIdentity:
-        return document_identity(self.province.id, self.account_alias, spec, item)
+        record_only = spec.documents.get("record_only") is True
+        return TaskIdentity(self.province.id, self.account_alias, spec.id,
+            {"kind": "snapshot", "anchor": "undated"},
+            {"record_id": item["record_id"]} if record_only else {"file_id": item["attachment"]["id"]},
+            operation="article" if record_only else "attachment")
 
     # -- session keeping --------------------------------------------------
     def _keepalive_app(self, spec: DatasetSpec) -> list[str] | None:
@@ -975,7 +808,7 @@ class Engine:
                     failed = None
             if built is None:
                 waiting.append("renewal_needs_one_saved_period")
-            elif request is None or (request.get("bootstrapping") and failed and failed.get('path') == built['path']):
+            elif request is None or (request.get("bootstrapping") and failed):
                 waiting.append("renewal_template:" + built["path"])
             else:
                 try:
@@ -1052,26 +885,11 @@ class Engine:
     def _session(self) -> dict:
         """Session keeping: the handoff receipt's reviewed settings, else the province's."""
         handoff = self.ledger.handoff()
-        value = {**self.province.session, **handoff["session"]} if handoff else self.province.session
-        reviewed = self.state.read('reviewed_keepalive')
-        if reviewed:
-            from .retained_recheck import APPROVAL
-            key = '|'.join((reviewed['dataset'], reviewed['period'], ''))
-            accepted = self.state.read('p0_accepted_versions', {}).get(key, {})
-            if (reviewed.get('approval') != APPROVAL or not accepted.get('all_fields_96')
-                    or accepted.get('sha256') != reviewed.get('sha256')):
-                raise Fault('reviewed_keepalive_evidence_invalid', 'local')
-            if self.ledger.db.execute(
-                    "SELECT 1 FROM attempts WHERE dataset=? AND period=? AND outcome IN ('failed','unknown','pending') LIMIT 1",
-                    (reviewed['dataset'], reviewed['period'])).fetchone():
-                raise Fault('reviewed_keepalive_previous_failure_preserved', 'local')
-            value = {**value, 'keepalive_dataset':reviewed['dataset'], 'keepalive_period':reviewed['period']}
-        return value
+        return {**self.province.session, **handoff["session"]} if handoff else self.province.session
 
     def _keepalive_spec(self) -> DatasetSpec | None:
         handoff = self.ledger.handoff()
-        name = (self._session().get('keepalive_dataset') if self.state.read('reviewed_keepalive')
-                else (handoff or {}).get("session", {}).get("keepalive_dataset"))
+        name = (handoff or {}).get("session", {}).get("keepalive_dataset")
         if not name:
             return self.province.keepalive_spec()
         spec = self.province.datasets().get(name)
@@ -1103,13 +921,7 @@ class Engine:
 
     # -- the loop ---------------------------------------------------------
     def block(self, fault: Fault, decision: Decision, dataset: str | None = None) -> None:
-        if fault.code == "stop_all_requested":
-            # A request refused because a person asked to stop: nothing went out and nothing needs review
-            # (Liaoning r15 19:45:44: stop-all met a request's check, and the next start was refused until an ack).
-            self.state.event("stopped_before_request", dataset=dataset)
-            return
-        # A block's reason is a plain code; a composed one ("preflight_deferred:...") must not take the worker down with it.
-        self.state.block(re.sub(r"[^a-z0-9_]", "_", fault.code.lower())[:80] or "unknown", category=fault.category, dataset=dataset,
+        self.state.block(fault.code, category=fault.category, dataset=dataset,
                          keepalive_allowed=decision.keepalive, http_status=fault.http_status,
                          business_status=fault.business_status)
 
@@ -1157,20 +969,6 @@ class Engine:
                     raise
             self._status("quiet_window", seconds_left=round(quiet))
             return min(quiet, 60)
-        queued = self.state.read("commands", []) or []
-        if queued:
-            # Do not let selection of a normal task spend the short remaining
-            # shared response interval and repeatedly steal a queued command's
-            # next slot. Long cap/lane waits retain normal keeper handling.
-            command_spec = self.province.datasets().get(queued[0].get("dataset"))
-            command_lane = (command_spec.source.get("lane") if command_spec is not None
-                            and queued[0].get("action") in ("probe_blank", "collect_one", "probe_api_blank", "probe_export_blank",
-                                                            "discover_options", "read_dictionary", "probe_report")
-                            else None)
-            command_wait = self.spacing_wait("sample", command_lane)
-            if 0 < command_wait <= self.policy.response_interval_seconds:
-                self._status("waiting_command_interval", wait_seconds=command_wait)
-                return min(command_wait, 1)
         if await self.run_command():
             return 1
         control = self.state.control()
@@ -1188,37 +986,15 @@ class Engine:
                 await self.keep_session()
                 self._status("idle" if not control.get("collect") else "paused")
                 return 5
-            if self.state.read('reviewed_keepalive', {}).get('verify_once'):
-                from .retained_recheck import verify_keeper_once
-                if await verify_keeper_once(self):
-                    self._status('reviewed_keeper_verifying')
-                    return 1
-            if self.state.read('p0_recheck', {}).get('enabled'):
-                from .retained_recheck import run_one as run_recheck
-                if await run_recheck(self):
-                    self._status('p0_rechecking')
-                    return 1
             lapse = self.state.read("query_lapse")
             if lapse is not None:
                 return await self._recover_query_lapse(lapse)
-            from . import disclosure_trial
-            observation_wait = await disclosure_trial.tick(self)
-            if observation_wait is not None:
-                return observation_wait
             self.seed()
             holds = self.dataset_holds()
             enabled = self._prioritized([s for s in self.collection_specs() if s.id not in holds])
             task, missing = self._next_sendable(enabled)
             if task is None:
                 await self.keep_session()
-                try:
-                    from .publication_watch import run_one
-                    if await run_one(self, enabled):
-                        return 0.2
-                except Exception as exc:
-                    self.state.write("publication_watch_health", {"status": "observer_error", "reason": type(exc).__name__})
-                    if self.ledger.unsettled():
-                        raise
                 reviews = self.ledger.period_option_reviews([s.id for s in enabled if period_options.enabled(s)])
                 if missing:
                     # Reports whose fetch template the page has not shown yet
@@ -1228,10 +1004,6 @@ class Engine:
                     # Held datasets keep pending items for review: not complete,
                     # so an acceptance run stays and keeps the login renewed.
                     self._status("waiting_holds", held=sorted(holds))
-                elif self.state.read('publication_watch', {}).get('mode') == 'deadline_spool_v2':
-                    # A bounded observation trial ending is not permission to
-                    # disconnect the owner's independent session keeping.
-                    self._status('publication_watch_idle')
                 elif waiting := self._waiting_publication(enabled):
                     # Days not yet published wait in the ledger: not complete either.
                     self._status("waiting_publication", datasets=waiting)
@@ -1243,7 +1015,7 @@ class Engine:
                     self._status("caught_up")
                 else:
                     self._status("complete")
-                return min(10, getattr(self, '_publication_watch_next_wait', 10))
+                return 10
             spec = next(s for s in enabled if s.id == task["dataset"])
             if isinstance(task, dict) and task.get("date_options"):
                 wait = self.spacing_wait("sample", spec.source.get("lane"))
@@ -1672,7 +1444,6 @@ class Engine:
             # NETWORK_FAULTS_TO_STOP in a row, any reports, are the connection's: the province stops.
             self._network_streak += 1
             if self._network_streak >= NETWORK_FAULTS_TO_STOP:
-                self._network_streak = 0
                 return False
         if fault.category == "permission" and not (fault.http_status == 200 and fault.business_status == "40302"):
             return False
@@ -1684,23 +1455,9 @@ class Engine:
         if row is None or row["status"] != "pending":
             return False
         cursor = self.state.read("page_cursor")
-        partial = None
         if cursor and (cursor["dataset"], cursor["period"], cursor["scope"]) == (task["dataset"], task["period"], task["scope"]):
             self.state.remove("page_cursor")
-            if cursor.get("pages") and fault.category != "permission":
-                # The pages before the failed one are archived: record what is missing
-                # instead of discarding the period. Never re-asked automatically (user
-                # decision 2026-11-01: missing pages are collected only on approval).
-                partial = {"dataset": task["dataset"], "period": task["period"], "scope": task["scope"],
-                           "failed_page": cursor["page"], "page_size": cursor.get("page_size"),
-                           "pages_saved": len(cursor["pages"]), "records_saved": cursor.get("records", 0),
-                           "code": fault.code, "at": time.strftime("%Y-%m-%dT%H:%M:%S")}
-                self.state.write("partial_periods", (self.state.read("partial_periods", []) or [])[-999:] + [partial])
-        if partial is not None:
-            reason = (f"partial:{fault.code}:failed_page={partial['failed_page']},"
-                      f"pages={partial['pages_saved']},records={partial['records_saved']}")
-        else:
-            reason = "denied:40302" if fault.category == "permission" else f"isolated:{fault.code}"
+        reason = "denied:40302" if fault.category == "permission" else f"isolated:{fault.code}"
         self.ledger.settle_task(task["dataset"], task["period"], "failed", scope=task["scope"], reason=reason)
         entry = {"dataset": task["dataset"], "period": task["period"], "scope": task["scope"], "reason": reason,
                  "category": fault.category, "http_status": fault.http_status,
@@ -1724,8 +1481,6 @@ class Engine:
         run's deferred ones keep their next-day try), the service's queries
         are held and the recovery runs at the next send slot.
         """
-        if self.policy.extra.get('preserve_failed_requests'):
-            return False
         spec = self.province.datasets().get(task["dataset"])
         # Per-option reports are refused option by option for this account
         # (Shanxi 2026-10-31: every option, default and blank): no lapse sign.
@@ -1833,8 +1588,6 @@ class Engine:
 
     def _unpublished(self, dataset: str, period: str) -> bool:
         """A period that ended inside the policy's window (or has not ended): its 40302 means "not yet published"."""
-        if self.policy.extra.get('preserve_failed_requests'):
-            return False
         window = self.policy.unpublished_window_days
         spec = self.province.datasets().get(dataset)
         if window is None or spec is None or spec.period["kind"] not in ("day", "month"):
@@ -1884,7 +1637,7 @@ class Engine:
         spec = self.province.datasets().get(commands[0].get("dataset"))
         lane = (spec.source.get("lane") if spec is not None
                 and commands[0].get("action") in ("probe_blank", "collect_one", "probe_api_blank", "probe_export_blank",
-                                                  "discover_options", "read_dictionary", "probe_report")
+                                                  "discover_options")
                 else None)
         if self.spacing_wait("sample", lane) > 0:
             return False
@@ -1909,10 +1662,6 @@ class Engine:
                 results[command["id"]] = {"ok": True, **await self._probe_export_blank(spec, command)}
             elif command.get("action") == "discover_options":
                 results[command["id"]] = {"ok": True, **await self._discover_options(spec, command["period"])}
-            elif command.get("action") == "read_dictionary":
-                results[command["id"]] = {"ok": True, **await self._read_dictionary(spec, command.get("period"), command.get("day"))}
-            elif command.get("action") == "probe_report":
-                results[command["id"]] = {"ok": True, **await self._probe_report(spec)}
             elif command.get("action") == "review_empty":
                 results[command["id"]] = {"ok": True, **await self._review_empty(spec, command)}
             elif command.get("action") == "collect_missing_actual_curve":
@@ -1928,25 +1677,13 @@ class Engine:
             else:
                 raise ValueError("command_unknown")
         except Fault as fault:
-            results[command["id"]] = {"ok": False, "reason": fault.code, "category": fault.category,
-                                      **({"detail": fault.detail} if fault.detail else {})}
+            results[command["id"]] = {"ok": False, "reason": fault.code, "category": fault.category}
             if command.get("action") == "discover_options" and fault.category in ("local", "unknown"):
                 # Reading a dropdown sends no business request (Anhui 2026-11-01 11:31:
                 # select_value_changed_by_reading stopped the province): only that
                 # report's discovery waits for review; its known options roll on.
                 # A login, permission, rate-limit or network answer is the site's and still stops it.
                 self._hold_discovery(command["dataset"], fault.code, fault.detail)
-            elif command.get("action") in ("read_dictionary", "probe_report") and fault.category not in ("auth", "rate_limit"):
-                # A look at one report's form: whatever it answers is that report's, and collection goes on.
-                if command.get("day"):
-                    self.state.write("dictionary_reads", {**(self.state.read("dictionary_reads", {}) or {}), command["dataset"]: command["day"]})
-                self.state.event("report_look_failed", dataset=command.get("dataset"), action=command["action"], reason=fault.code)
-            elif fault.code.startswith("preflight_deferred:") or fault.code in ("consumed_identity_requires_review",
-                                                                               "consumed_file_requires_review"):
-                # Nothing was sent: that report's page could not be reached (Liaoning r14 2026-11-01 19:29: a menu with two
-                # rows of one report took the worker down), or a person asked again for what was already asked (r19 23:17: a
-                # retried sample stopped the province). The asker has the answer; collection goes on.
-                self.state.event("command_not_sent", dataset=command.get("dataset"), action=command.get("action"), reason=fault.code)
             elif (command.get("action") == "review_failed" and fault.code == "unexpected_business_status"
                   and str(fault.business_status) == "500"):
                 # A source business error is kept for this identity; don't stop independent keepalive.
@@ -2636,14 +2373,6 @@ def app_of(spec: DatasetSpec) -> str | None:
     """
     segment = str(spec.request.get("path") or "").strip("/").split("/", 1)[0]
     return segment or None
-
-
-def document_identity(province: str, account_alias: str, spec: DatasetSpec, item: dict) -> TaskIdentity:
-    """The business identity of one listed file (or article), as the ledger and legacy tombstones key it."""
-    record_only = spec.documents.get("record_only") is True
-    return TaskIdentity(province, account_alias, spec.id, {"kind": "snapshot", "anchor": "undated"},
-                        {"record_id": item["record_id"]} if record_only else {"file_id": item["attachment"]["id"]},
-                        operation="article" if record_only else "attachment")
 
 
 def task_identity(province: str, account_alias: str, spec: DatasetSpec, period: str, scope: str = "", *,

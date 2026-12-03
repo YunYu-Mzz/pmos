@@ -1,0 +1,62 @@
+{
+ "id": "publication_4b6d8abc7b87bf0e",
+ "name": "现货市场 → 省间现货市场 → 通道可用容量 → 1日前通道可用容量",
+ "status": "candidate",
+ "period": {
+  "kind": "day",
+  "start": "2026-01-01",
+  "end": "today",
+  "lag_days": 1
+ },
+ "request": {
+  "transport": "ui",
+  "frame": "spotGoods/RQTDKYRL",
+  "menu": [
+   "现货市场",
+   "省间现货市场",
+   "通道可用容量",
+   "1日前通道可用容量"
+  ],
+  "action": "query",
+  "path": "/px-contract-extranet-daypart/queryPlatform/execute",
+  "timeout": 90,
+  "fields": [
+   {
+    "kind": "date",
+    "placeholder": "请选择日期",
+    "value": "{date}"
+   },
+   {
+    "kind": "date",
+    "placeholder": "请选择交易日期",
+    "value": "{date}"
+   },
+   {
+    "kind": "select",
+    "placeholder": "请选择通道名称",
+    "value": "苏沪交流"
+   },
+   {
+    "kind": "select",
+    "placeholder": "请选择数据类型",
+    "value": "正向可用"
+   }
+  ]
+ },
+ "response": {
+  "kind": "json",
+  "data_field": "data"
+ },
+ "source": {
+  "legacy": "publication_4b6d8abc7b87bf0e（powercrawler/dual_date_capacity.py、adapters/dual_date_report.py，报表编码 RQTDKYRL；旧采集 04-28～10-28 共 610 个文件）",
+  "note": "照旧采集的范围：日期 = 交易日期，通道名称 苏沪交流，数据类型 正向可用，够监听判断有没有披露、和旧数据接得上；全选项（11-27 一天 113 个通道 × 2 种数据类型，通道随交易日期变）是大表，正式采集要另按选项展开。查询答复慢（11-27 实测 32 秒），所以 timeout 90。",
+  "probe": "11-27 11:23 只读探测（监听停着）：两个日期设 2026-11-26、选苏沪交流和正向可用后查询，页面发 POST /px-contract-extranet-daypart/queryPlatform/execute（channel、dataType、date、taskId、tradeDate），32 秒后 HTTP 200，data 为 96 条 {mdate, dataTime, record}，页面表格 12×16。改日期时先发一次只带 tradeDate 的请求取通道列表（113 个），选通道后再发一次取数据类型（2 个）。之前两次探测只等 8～12 秒，误以为不发请求。"
+ },
+ "history": [
+  {
+   "at": "2026-11-27T11:30:00+08:00",
+   "event": "written_from_probe",
+   "reason": "安徽空白字段纳入监听（用户“继续把售电公司结算和通道容量测完”）"
+  }
+ ]
+}

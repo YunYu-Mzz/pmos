@@ -80,16 +80,7 @@
         "queryParam.name": "name"
       }
     },
-    "note": "same component call as the legacy advanced/sitewide browser code",
-    "dictionary": {
-      "path": "/px-dif-settlement-infpubquery/pdblnReportController/pdblnReportDic003",
-      "call": "initDic",
-      "field": "name",
-      "set": {
-        "queryParam.mdate": "{date}",
-        "queryParam.name": null
-      }
-    }
+    "note": "same component call as the legacy advanced/sitewide browser code"
   },
   "history": [
     {

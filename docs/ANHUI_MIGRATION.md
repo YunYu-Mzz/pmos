@@ -471,3 +471,132 @@ PMOS 对照检查后补了三处：
 **ack 复位计数。** `ack page_operations_failing` 只清封锁，`page_operation_failures` 里的 3 条旧失败还在，下一次单独的失败就和它们凑成连续 3 次，把全省再封一次（23:16 就是这样）。现在 ack 这个原因时同时清空该列表；其他原因的 ack 不动它。
 
 测试 `tests/test_release_auth_expired.py`：6 项，在 r24 上失败；全套 599 项通过（32 项真浏览器跳过）。
+
+## 11-17 列表类报表的 frame：列表就在综合查询页自己里（2026-11-17）
+
+**现象。** 披露时间监听（kind=observe，mz 上的 PMOS 安徽实例）从 11-16 16:10 到 11-17 10:31 对 51 张列表类报表（`request.transport=ui`、`action=list`）一共试了 57 次，每次约 47 秒后报 `report_frame_missing`，一次也没成功；同一个页面上 export 类报表同时都正常。规格里还有 21 张同样的 list 报表（status=candidate）没有跑过。
+
+**原因。** 72 张的 `request.frame` 和 `documents.download.frame` 是同一个占位地址 `/pxf-phdah-settlement-oinfpubgrid/#/…/spotGoods/spotGoods?infoCode=`，10-23 迁移时统一写的，状态只到 `sampled` / `candidate`，从来没有在 PMOS 里真跑通过。这些是"标题 / 更新时间"的公告列表，没有嵌入的报表 iframe：旧采集器用 `page.locator('table:visible tr')` 读主页面的表格，旧截图里是整页站点（横幅、左侧菜单树、表格加分页，详情是弹窗）。`ensure_frame` 点完菜单后等一个永远不会出现的 iframe，到时限报 `report_frame_missing`。
+
+**实地核对（只读）。** 监听会话在 mz 的工作页上，用 PMOS 自己的 `ui.select_menu` 点了三个叶子（中长期市场 / 现货市场 / 电网概况各一），不发查询、不开详情、不打印行内容。三次主框架地址都是 `/pxf-settlement-outnetpub/#/pxf-settlement-outnetpub/columnHomeLeftMenuNew`，主框架里有 2 个 table 和 1 个分页器（后两个叶子分别 21 行、6 行），唯一的 iframe 是 about:blank，没有 oinfpubgrid。第一个叶子（年、月度跨区跨省电力电量交换情况）当时只数到 1 行（表头），旧系统记录它有 58 条，需要在正式查询时再看一次。
+
+**做法。**
+
+- 72 张规格的这两处 `frame` 都改成 `#/pxf-settlement-outnetpub/columnHomeLeftMenuNew`。`frames_matching` 是子串包含，它只匹配综合查询页的主框架，不匹配 about:blank 和 export 类的 oinfpubgrid iframe。
+- 新增 `ui.confirm_main_page_report`，在 `_ui` 的列表/详情分支里，选菜单之后、读行之前调用：当匹配到的 frame 就是主框架时，等到横幅或面包屑（树之外）出现叶子的名字才继续，否则 `listing_title_not_confirmed`（local、unsent，只暂停这张报表）。原因：这类列表没有新文档，点叶子之后到新数据加载完之前，页面上还是上一张报表的行，不加确认会把上一张的行当成这一张的。iframe 类报表不受影响（frame 不是主框架就直接返回）。
+- 测试 `tests/test_anhui_list_frames.py`：6 项，其中 4 项在旧规格和旧代码上失败。全套 650 项通过（39 项真浏览器跳过）。
+
+## r40：补采清单——扩范围时可给起始期（2026-11-25）
+
+用户原话："开始"（同意按方案补采标准交付清单里 PMOS 没在采的报表：从现有原件最后一天往后接，1 月到 11-09 已有旧系统原件的不重采）。
+
+**缺口。** 标准交付目录里 47 个 sampled/verified 的报表，旧系统原件在标准交付里，但安徽 PMOS 台账的移交只导入了 39 个数据集的旧记录。用 `extend-scope` 把它们加进 `seeded`，引擎会从规格的开始期（2026-01 / 2026-01-01）起把全年都种上。
+
+**做法。** `extend-scope` 的计划文件可带 `"seed_from": {dataset: 第一期}`：只对计划里 `seeded` 的数据集有效，按天的写 `YYYY-MM-DD`、按月的写 `YYYY-MM`，格式不对或不在 seeded 里就整份拒绝（`seed_from_invalid`），什么都不改。通过后写进 `state/seed_from` 并记事件 `seed_from_set`（带用户原话）。`Engine.seed()` 给已移交的 seeded 数据集种任务时，丢掉早于起始期的期。快照类（公告列表）不受影响。
+
+测试 `tests/test_seed_from.py` 3 项，在 r39 代码上失败。r40 还包括 11-17 的列表页 frame 修复（260be153）。
+
+## r41：省间现货等 7 张新页的规格；主页面上的查询类报表先点菜单（2026-11-27）
+
+用户原话（经"查安徽 120 个空白字段"子会话转来）："让安徽采集会话改改完让监听主对话上线"。
+
+**探测。** 11-27 10:33～10:35 监听停着时，在 mz 唯一的综合查询页上用 `ui.select_menu` 点 10 个叶子，每页用页面默认值点一次查询，只记接口路径、请求体字段名和返回结构：
+
+| 页面 | 所在 | 查询接口 | 数据 |
+| --- | --- | --- | --- |
+| 省系统负荷预测、分省可再生能源发电能力预测 | 主页面，"选择日期" | `/px-settlement-infpubquery/tableCurve/queryBranchDispatchCurveData`（dateTime、infoCode、marketId） | `data` = v0015…v2400 |
+| 省内电力平衡裕度、可再生能源富余程度、输变电设备检修计划（省间） | 主页面，"请选择日期" | `/px-settlement-infpubquery/dynamicTable/dynamicTableQueryData`（请求体加密：authKey、publicKey） | `data.objectList.list`（分页） |
+| 新能源总出力预测(周) | iframe `fReport?infoCode=XNYZCLYCZ`，"选择日期" | `/px-contract-extranet-daypart/queryPlatform/execute`（date、taskId） | `data` 为 96 条 |
+| 年度发电设备检修计划 | 主页面公告列表 | `ipDisclosureApply/getData` | 2 条 |
+| 日前/日内通道可用容量 | iframe RQTDKYRL / RNTDKYRL | 默认值不发查询（要先选通道、数据类型、方案号） | 没测到 |
+| 售电公司结算总体情况 d8e2 | iframe `infoCode=sdgsjsztqk` | 点一次查询发两次 `fineReport/selectSdgsZtQk`：第一次 data 为空，第二次 2026-10 有 1 行 | 有数据，导出为什么等不到下载还没查清 |
+
+**做法。**
+
+- 6 张查询页写成 `transport: ui`、`action: query`：每次照人的操作填日期、点查询，按 `path` 取页面自己的答复，`response.data_field` 指到数据。平衡裕度类请求体加密，不能抓模板重放，只能这样。状态 candidate，由监听按 id 放行。输变电设备检修计划（省间）只读第一页（每页 20 条）。
+- 年度发电设备检修计划写成公告列表（`publication_238143e14e491826`，照同父菜单的 293f）。
+- `PageTransport._ui`：匹配到的 frame 是主页面、请求有菜单、动作不是列表/记录时，先 `select_menu`、`confirm_main_page_report`（横幅出现叶子名）、`settled`，再填表。原因：这些页没有 iframe，`ensure_frame` 直接找到主页面，不点菜单，会在上一张报表的页面上填日期。失败记 unsent 的本地故障。
+- 测试 `tests/test_work_page_query.py`（4 项，其中主页面先点菜单那项在 r40 上失败）；`test_anhui_list_frames` 的列表规格数改为 73。全套 657 项通过。
+
+**没做。** 通道可用容量两张要先读下拉选项再查，留到下一轮探测；d8e2 要再测一次导出看下载事件（是否开新窗口或别的方式）。之前写的"查询无行就记空、不导出"撤掉了：d8e2 一次查询有两次答复、第一次是空的，会把有数据的月份误记成空。
+
+## r42：导出等最后一次答复、没数据不导出；日内通道可用容量（2026-11-27）
+
+用户原话："继续把售电公司结算和通道容量测完"。
+
+**售电公司结算总体情况（d8e2）。** 监听 11-16～11-27 每次导出都等 47～60 秒、记 network_error。10:44 第二轮探测（监听停着）：设 2026-10、点查询、等 6 秒再点导出，0.3 秒就下载到 `售电公司结算总体情况.xlsx`（blob，页面自己生成）；对照 4e56 也一样。第一轮探测已看到一次查询有两次答复（第一次 data 为空、第二次 1 行）。PMOS 拿到第一次答复、`settled` 后就点导出，这时页面还没有数据，生成不出文件，于是等到超时。
+
+**做法。** `PageTransport._ui` 的导出分支：从点查询起收集所有符合条件的答复；拿到第一次以后，等答复停止 1.5 秒（最多 10 秒）、再 `settled`，用最后一次答复；它的 `data` 存在且为空（`validate._empty`）就不点导出，返回 `EMPTY_QUERY_TYPE`，`evaluate` 记为空（`basis: query_answer_empty`），答复本身留作依据。本月、上月还没数据的月报（ebb0、4e56 之前一直卡 47 秒）也因此记空、不再超时。查询类（action query）不变。
+
+**日内通道可用容量（`publication_16755ddfdcd3ca05`，A4-07）。** iframe `spotGoods/RNTDKYRL`：两个日期（日期、交易日期）都设当天，方案号、通道名称、数据类型各选下拉第一个（`any_listed`），查询发 `/px-contract-extranet-daypart/queryPlatform/execute`，`data` 为 96 条。只看第一组选项，够监听判断披露；全选项（一天 24 个方案号 × 113 个通道 × 2 种数据类型）是大表，正式采集要另按选项展开。candidate。
+
+**日前通道可用容量（RQTDKYRL）。** 选了通道（113 个）和数据类型（2 个）后点查询，8 秒内框里没有请求、表里也没数据，还没写规格。
+
+测试 `tests/test_export_last_answer.py` 5 项（在 r41 上导入失败），`test_work_page_query` 加日内通道一项。全套 663 项通过。
+
+## r43：主页面查询只收点"查询"之后发出的请求的答复（2026-11-27）
+
+监听 2.59 第一轮（fork 复核）：主页面上 5 张查询类新规格收到的不是自己那一天、那一张的答复——平衡裕度查 11-28 收下的是 11-26 那天，几天的原件 sha 相同，输变电设备检修计划收下了别的报表的表格。2.60 先把这 5 张放进 `exclude`。
+
+**原因。** 点开综合查询页上的报表、或改日期时，页面会按默认日期自己先查一次；平衡裕度、富余程度、输变电检修计划三张共用加密的 `/dynamicTable/dynamicTableQueryData`，按 path 分不出是哪一张、哪一天。`_ui` 以前收"点查询以后到的、path 对的答复"，于是把这些早先请求的晚到答复当成了自己的。
+
+**做法。** 点"查询"前挂一个 request 监听，只认点击以后发出的请求（`req in sent`）的答复；查询类（action query）也和导出一样等答复停 1.5 秒（最多 10 秒），用最后一次答复。导出分支跟着得到同样的保护。两个监听在 `finally` 里摘掉。
+
+**语义。** dynamicTable 三张按日期 D 查，行里的 `businessTime` 是 D+1（日前性质），不是错位。
+
+测试 `test_work_page_query.OnlyAnswersToOurQuery`：假页面在打开报表时发一个请求、点查询时先到它的旧答复再到我们的；新代码取到我们的，旧代码取到旧的（已在旧代码上跑过，失败）。全套 665 项通过。
+
+## r43a：只有每次答复都没数据才不导出（照监听 2.65，2026-11-27）
+
+监听 2.59 上线后，`publication_912b3a298612445b`（绿电交易申报及成交情况）和 `publication_1ea2049ccbd0014b`（发电机组转商情况）的 2026-11 从有数变成了空。这两张规格没有 `path`，同一 iframe 里点查询后发出的 XHR 都算答复（r43 只挡住点击前的请求），最后到的是一个不相干、`data` 为空的请求，r42 看最后一次答复就记了空。
+
+改成 `_none_has_data(bodies)`：收到过答复、并且每一次都没数据，才不导出、记空；只要有一次带数据，就照常导出。d8e2"先 null 后有行"照常导出，还没发布的月份两次都是 null，记空。挑自 disclosure/watch 38d0eb50（版本号文件不在本分支，未挑）。全套 666 项通过。
+
+## r44：日前通道可用容量；主页面查询的等待可按规格加长（2026-11-27）
+
+**日前通道可用容量（`publication_4b6d8abc7b87bf0e`，A4-07）。** 11-27 11:23 第三次只读探测（监听停着）：查询是发请求的（POST `/px-contract-extranet-daypart/queryPlatform/execute`，带 channel、dataType、date、taskId、tradeDate），只是答复 32 秒后才到，data 96 条 `{mdate, dataTime, record}`，页面表格 12×16。前两次探测只等 8～12 秒、只录点查询以后的答复，误以为不发请求。改日期时页面先发一次只带 tradeDate 的请求取通道列表（113 个），选通道后再发一次取数据类型（2 个）。
+
+规格照旧采集 10-23 起的范围（04-28～10-28 共 610 个文件）：日期 = 交易日期，通道名称 苏沪交流，数据类型 正向可用；全选项（113 个通道 × 2 种类型，通道随交易日期变）是大表，正式采集要另按选项展开。candidate。
+
+**等待。** `_ui` 主页面查询/导出等第一次答复用 `max(request.timeout, 策略默认)`（和 fetch 一样），这张规格写 `timeout: 90`；策略默认 45 秒不变。
+
+测试 `OnlyAnswersToOurQuery.test_a_slow_report_waits_as_long_as_its_spec_says`、`DayAheadChannelCapacity`。全套 668 项通过。
+
+## r45：日前/实时统一结算点电价按现在的表单（2026-11-27）
+
+监听 11-16 起每次查这两张都是 `form_field_changed`（`ui._field` 按标签找不到"数据类型"或"调度单元名称"的下拉框，等满后放弃），一次没成功。11-27 11:42 只读探测（监听停着，不点查询）：
+
+- 日前统一结算点电价及出清电量（`infoCode=rqtjjsddjcqdl`）：表单只有"日期"（选择日期）和"数据类型"（占位 `<-请选择->`），调度单元名称没有了；页面打开就按默认值显示 01:00～24:00。11-05 那次补采（`_collect_missing_dayahead`，`fineReport/select5_5`）时还有调度单元名称，是之后改的。
+- 实时统一结算点电价（`infoCode=sstjjsddj`）：只有"日期"，和旧采集 `daily_reports.py` 的注释一致；规格里的两个下拉框是 10-23 迁移时从日前那张抄来的。
+
+改法：日前那张去掉调度单元名称，数据类型仍取"电价"；实时那张只留日期。只采"电价"这一种，同一张报表的"电量"没写规格。
+
+探测时读数据类型下拉项超时（点击 30 秒没反应），没读到选项；默认显示的看着是电价。若监听报 `select_option_missing` 或点击超时，再看这个下拉框是不是被禁用了。测试 `UniformSettlementPriceForms`。全套 669 项通过。
+
+## r46：导出总是点"导出"，答复没数据时只短等文件（照监听 2.72，2026-11-27）
+
+监听 2.67 上线后，申报总调频容量及均价（c2cf）和调频机组台数和装机容量（0d83）的 11-28 在已经导出过当天文件之后又被记成空：这类 iframe 报表填日期时页面就查过、把行显示出来了，点查询之后的答复没有数据，r43（只收点击后的请求）加 r43a（每次答复都没数据就不导出）叠在一起就不点导出了。
+
+改成总是点导出：答复都没数据时只等文件 `EMPTY_EXPORT_WAIT_SECONDS`（8 秒），等不到才记空；答复有数据时照旧等满超时，等不到文件照旧 network_error。挑自 disclosure/watch 05d236e9 的 transport.py 和测试 `ExportAlwaysAsksForTheFile`（3 项），监听自己的配置、版本号、计划测试未挑。全套 672 项通过。
+
+## r47：导出改回"答复都没数据就不导出"；preflight 整体超时（照监听 2.74、2.75，2026-11-27）
+
+**导出（2.75，撤回 r46/2.72）。** 12:08～12:10 只读探测申报总调频容量及均价（c2cf）：打开报表时页面按默认日期 11-27 自己查一次，答复 1 行，表里显示这 1 行；我们查 11-28，答复是空列表，表格 0.6 秒内清空。r46 答复没数据也照样点导出，导出时表里可能还是 11-27 那 1 行，文件里就是 11-27 的数、日期列却是框里的 11-28。改回 r43a 的规则：点查询之后没有一次答复带数据，就不导出、记空。测试类改名 `ExportOnlyWithData`。
+
+**preflight（2.74）。** 辽宁监听 11-27 11:37 卡在页面 preflight 里 8 分钟（几处 frame.evaluate 没有超时）。`Engine.request` 把 component、native 两类的 preflight 整体包一层 `asyncio.wait_for`，上限 4 × request_timeout_seconds，超时报 `preflight_deferred:preflight_timeout`（local，什么都没发）。安徽的 ui、fetch 不经过这里。
+
+挑自 disclosure/watch 264a9ae4、99e9878e（版本号文件不在本分支）；`_ui` 与 99e9878e 逐字相同。全套 673 项通过。
+
+## r48：主页面查询认准所查那一天（2026-11-27）
+
+监听 2.67（含 r43）主页面 5 张仍收下不随日期变的答复（省系统负荷预测 11:39 查 11-25 收下 1d343d，与 11-27、11-28 相同），2.72 起再排除。
+
+**12:07 只读探测（监听停着）。** 日期是生效的：省系统负荷预测查 11-25/11-28/11-26，`tableCurve/queryBranchDispatchCurveData` 请求体里的 `dateTime` 都是所查那天（明文，还有 `infoCode` sn_xhpl_dqxtfhyc_7_2），日期框不禁用未来日期。问题在抢先：报表打开后约 1 秒页面按默认日期（当天）自己查一次，同一个路径；比我们点查询晚发出时，r43 也会收下它。可再生能源富余程度的 `dynamicTableQueryData` 请求体加密，但答复里带所查那天（查 11-25 答复里是 11-25，查 11-28 是 11-27 和 11-28）；先前说的"查 D 回 D+1"是串到别的请求上的答复。
+
+**做法（`PageTransport._ui`，查询和导出都用）：**
+- 点查询前等页面自己的请求答完：从打开报表起记下页面的 XHR，该框里没有未答的、且静了 1 秒才点（最多等 5 秒，等不到照样点）。
+- 请求体是明文、里面有 YYYY-MM-DD 日期的，只认其中有所查日期的请求的答复（加密、没日期的不受影响）。
+- 规格 `request.answer_has_date: true`（平衡裕度、富余程度）：取最后一个答复里含所查日期的；都不含时，答复没数据就记空，有数据就报 `answer_date_missing`（site_data）。
+- 导出前：我们的答复之后，同一路径又到了别的日期的答复，页面可能显示的是那一天，报 `query_answer_superseded`（site_data），不导出；我们的答复没数据时照旧记空、不导出。
+
+输变电设备检修计划（省间）也是加密请求、答复里日期不固定，只靠第一条。新测试 `tests/test_query_day_binding.py`（9 项）。全套 682 项通过。

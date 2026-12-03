@@ -187,8 +187,6 @@ def frames_matching(page, needle: str) -> list:
     return [frame for frame in page.frames if needle in frame.url and not getattr(frame, "is_detached", lambda: False)()]
 
 
-MENU_WAIT_SECONDS = 20
-
 # Liaoning: a report opens from the column page's own menu component, as the
 # legacy worker's OPEN_REPORT did (chAside.handleNodeClick on the decrypted
 # menu entry with this route, and infoCode when given); the page creates the frame itself.
@@ -201,8 +199,7 @@ _SITE_MENU_JS = """x => {
   const rows = [], walk = list => { for (const r of list || []) { rows.push(r); walk(r.children || r.childList || []); } };
   walk(aside.decryData(JSON.parse(JSON.stringify(Object.values(header.menuBoxObj).flat()))));
   const found = rows.filter(r => r.viewname === x.route && (!x.source || r.infoCode === x.source));
-  // One report can sit under two menu paths (Liaoning's 064, 065, 066): either opens it. Two different reports are no answer.
-  if (!found.length || new Set(found.map(r => r.infoCode)).size !== 1) throw new Error('site_menu_entry_missing');
+  if (found.length !== 1) throw new Error('site_menu_entry_missing');
   aside.handleNodeClick(found[0], aside.$refs.tree && aside.$refs.tree.getNode(found[0].guid));
   return true;
 }"""
@@ -230,23 +227,14 @@ async def ensure_frame(page, request: dict, timeout: float):
         return found[0]
     if len(found) > 1:
         raise Fault("report_frame_ambiguous", "local")
-    if request.get("existing_frame_only"):
-        raise Fault("observation_existing_frame_missing", "local", unsent=True)
     await bring_forward(page)
     loop = asyncio.get_running_loop()
     if request.get("site_menu"):
-        # A page just opened has no menu yet (Liaoning 2026-11-01 20:11:42: one second after a recycle a report
-        # was paused for a missing menu entry): it gets its time before an absent entry is believed.
-        menu_deadline = loop.time() + min(timeout, MENU_WAIT_SECONDS)
-        while True:
-            try:
-                await page.evaluate(_SITE_MENU_JS, request["site_menu"])
-                break
-            except Exception as exc:
-                if loop.time() >= menu_deadline:
-                    raise Fault("site_menu_entry_missing" if "site_menu_entry_missing" in str(exc) else "site_menu_missing",
-                                "local") from None
-                await asyncio.sleep(0.5)
+        try:
+            await page.evaluate(_SITE_MENU_JS, request["site_menu"])
+        except Exception as exc:
+            raise Fault("site_menu_entry_missing" if "site_menu_entry_missing" in str(exc) else "site_menu_missing",
+                        "local") from None
         deadline = loop.time() + timeout
         while loop.time() < deadline:
             found = frames_matching(page, needle)
@@ -277,6 +265,28 @@ async def ensure_frame(page, request: dict, timeout: float):
             return found[0]
         await asyncio.sleep(0.2)
     raise Fault("report_frame_missing", "local")
+
+
+_TITLE_SHOWN_JS = """label => [...document.querySelectorAll('body *')].some(e => e.children.length === 0
+  && !e.closest('.el-tree') && e.getClientRects().length && e.textContent.trim() === label)"""
+
+
+async def confirm_main_page_report(page, frame, label: str, timeout: float) -> None:
+    """A report that lives in the work page itself must name its leaf before its rows are read.
+
+    Anhui's article lists (年、月度跨区跨省电力电量交换情况 and 70 more) have no iframe: the list is the work
+    page's own table, and the left tree only swaps what it shows. Right after the leaf click the previous
+    report's rows are still there; the banner and breadcrumb carry the leaf's label once the page has
+    changed. An iframe report is a new document and needs no such check.
+    """
+    if frame is not page.main_frame:
+        return
+    loop = asyncio.get_running_loop()
+    deadline = loop.time() + timeout
+    while not await frame.evaluate(_TITLE_SHOWN_JS, label):
+        if loop.time() > deadline:
+            raise Fault("listing_title_not_confirmed", "local", unsent=True)
+        await asyncio.sleep(0.2)
 
 
 async def _menu_node(page, path: list, timeout: float) -> dict:

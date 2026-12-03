@@ -21,11 +21,6 @@
         "kind": "select",
         "label": "数据类型",
         "value": "电价"
-      },
-      {
-        "kind": "select",
-        "label": "调度单元名称",
-        "value": "山西至简能源科技有限公司"
       }
     ],
     "menu": [
@@ -43,13 +38,22 @@
     "legacy": "powercrawler/daily_reports.py",
     "info_code": "rqtjjsddjcqdl",
     "value_layout": "time_series",
-    "note": "account-scoped selector"
+    "note": "数据类型取“电价”（名称里的“（电价）”）；“电量”是同一张报表的另一选项，未写规格。调度单元名称（旧采集按账号可见项选“山西至简能源科技有限公司”）11-27 已不在表单上。",
+    "probe": "2026-11-27 11:42 只读探测（监听停着）：表单只有“日期”（选择日期）和“数据类型”（占位 <-请选择->），调度单元名称已没有；页面打开即按默认值显示 01:00～24:00。"
   },
   "history": [
     {
       "at": "2026-10-23T11:50:14+08:00",
       "event": "migrated_from_legacy",
       "legacy_status": null
+    },
+    {
+      "at": "2026-11-27T11:50:00+08:00",
+      "event": "form_fields_removed",
+      "removed": [
+        "调度单元名称"
+      ],
+      "reason": "监听 11-16 起每次 form_field_changed（按标签找不到下拉框）；表单已变，见 source.probe"
     }
   ]
 }

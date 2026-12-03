@@ -15,6 +15,8 @@ from .faults import Fault
 
 # Page text/tables captured by the ui transport, not a site response.
 CAPTURE_TYPE = "application/x-pmos-capture+json"
+# An export report's own query answered with no data: there was no file to export (the answer is kept).
+EMPTY_QUERY_TYPE = "application/x-pmos-empty-query+json"
 EXCEL_TYPES = {"application/vnd.ms-excel",
                "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
                "application/octet-stream", "application/x-download", "application/force-download"}
@@ -100,6 +102,17 @@ def evaluate(spec_response: dict, response: Response) -> Outcome:
         except (ValueError, UnicodeDecodeError):
             raise Fault("capture_invalid", "local") from None
         return Outcome("saved", ".json")
+    if response.media_type == EMPTY_QUERY_TYPE and 200 <= response.status < 300:
+        # Only a business success is "no data yet": Anhui's odd status 500 answer also carries data null, and an
+        # empty look before the first value would be taken for the report not yet published (2.59).
+        try:
+            body = json.loads(response.body)
+        except (ValueError, UnicodeDecodeError):
+            raise Fault("empty_query_answer_invalid", "local") from None
+        fault = classify_envelope(body, response.status)
+        if fault is not None:
+            raise fault
+        return Outcome("empty", ".json", platform.business_status(body), detail={"basis": "query_answer_empty"})
     kind = spec_response.get("kind", "json")
     if response.status == 401:
         raise Fault("auth_expired", "auth", http_status=401)
@@ -109,52 +122,10 @@ def evaluate(spec_response: dict, response: Response) -> Outcome:
         raise Fault("permission_denied", "permission", http_status=403)
     if not 200 <= response.status < 300:
         raise Fault("http_error", "unknown", http_status=response.status)
-    if kind == "finereport_page":
-        # A .cpt report's page: anything else here is this report's answer to look at, no sign of a lost login.
-        body = _json(response)
-        from .finereport import page_rows
-        try:
-            rows = page_rows(body)
-        except ValueError as exc:
-            raise Fault(str(exc), "site_data", http_status=response.status) from None
-        pages = (response.operation or {}).get("report_total_pages")
-        if isinstance(pages, int) and pages > 1 and "report_pages" not in body:
-            raise Fault("finereport_table_more_pages", "site_data", http_status=response.status)
-        return Outcome("saved" if rows else "empty", ".json")
     if response.media_type == "text/html":
         # Usually the login page or a gateway error page, never an export.
         raise Fault("unexpected_html", "unknown", http_status=response.status)
-    if kind == "jibei_page":
-        from .adapters.jibei import decode_page
-        try:
-            if spec_response["family"] not in ("publication", "members"):
-                raise ValueError("not_a_standard_menu_page")
-            parsed = decode_page(response.body, spec_response["family"], spec_response["page"],
-                                 spec_response["page_size"], http_status=response.status)
-        except (KeyError, TypeError, ValueError, AttributeError):
-            raise Fault("jibei_page_binding_changed", "site_data", http_status=response.status) from None
-        return Outcome("empty" if parsed.empty else "saved", ".json", "0", parsed.pagination)
     body = _json(response)
-    if kind == "finereport_daily":
-        # Not the platform's envelope: {currentPage, totalPage, htmlTag}, no status code.
-        if body is None:
-            raise Fault("json_expected", "unknown", http_status=response.status)
-        from .finereport import daily_values
-        try:
-            values = daily_values(body, text=bool(spec_response.get("text_values")))
-        except ValueError as exc:
-            raise Fault(str(exc), "site_data", http_status=response.status) from None
-        return Outcome("saved" if any(item["value"] is not None for item in values) else "empty", ".json")
-    if kind == "finereport_table":
-        # The same answer, a table of any shape.
-        if body is None:
-            raise Fault("json_expected", "unknown", http_status=response.status)
-        from .finereport import table_rows
-        try:
-            rows = table_rows(body)
-        except ValueError as exc:
-            raise Fault(str(exc), "site_data", http_status=response.status) from None
-        return Outcome("saved" if rows else "empty", ".json")
     if body is not None:
         fault = classify_envelope(body, response.status)
         if fault is not None:
@@ -170,9 +141,7 @@ def evaluate(spec_response: dict, response: Response) -> Outcome:
         raise Fault("json_instead_of_file", "unknown", http_status=response.status, business_status=status)
     try:
         if kind in ("xlsx", "xls", "excel"):
-            # ``any_media_type``: a page whose export is labelled with another type
-            # (Shanxi node prices, 2026-11-01); the workbook checks below still decide.
-            if response.media_type not in EXCEL_TYPES and not spec_response.get("any_media_type"):
+            if response.media_type not in EXCEL_TYPES:
                 raise Fault("file_type_changed", "unknown", http_status=response.status)
             if response.body.startswith(b"PK") and kind in ("xlsx", "excel"):
                 return Outcome("saved", ".xlsx", detail=check_xlsx(response.body))

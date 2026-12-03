@@ -24,8 +24,8 @@ from . import periods
 from .paging import set_path
 
 STATUSES = ("candidate", "sampled", "verified", "enabled", "denied", "quarantined", "retired")
-TRANSPORTS = ("fetch", "component", "native", "ui", "finereport")
-RESPONSE_KINDS = ("jibei_page", "json", "xlsx", "xls", "excel", "pdf", "binary", "document", "finereport_daily", "finereport_table", "finereport_page")
+TRANSPORTS = ("fetch", "component", "native", "ui")
+RESPONSE_KINDS = ("json", "xlsx", "xls", "excel", "pdf", "binary", "document")
 PLACEHOLDERS = set(periods.variables("day", "2026-01-01"))
 # A documents download request is rendered per attachment, not per period.
 DOWNLOAD_PLACEHOLDERS = {"record", "row", "attachment", "title", "record_id", "published", "period"}
@@ -142,8 +142,6 @@ class DatasetSpec:
         kind = self.period.get("kind")
         if kind not in periods.KINDS:
             raise SpecError(f"{where}: period.kind must be one of {periods.KINDS}")
-        if "daily" in self.period and (kind != "snapshot" or type(self.period["daily"]) is not bool):
-            raise SpecError(f"{where}: period.daily is true or false, of a snapshot")
         if kind != "snapshot":
             try:
                 periods.parse(kind, self.period["start"])
@@ -220,11 +218,10 @@ class DatasetSpec:
         A task seeded before (a legacy owner's open candidate of the running
         day) waits for it too: an empty or partial answer would be saved for good.
         """
-        kind = self.period["kind"]
-        if kind not in ("day", "week_start_monday") or not self.period.get("lag_days"):
+        if self.period["kind"] != "day" or not self.period.get("lag_days"):
             return None
         from datetime import timedelta
-        return periods.value_of(kind, (on or periods.today()) - timedelta(days=self.period["lag_days"]))
+        return periods.value_of("day", (on or periods.today()) - timedelta(days=self.period["lag_days"]))
 
     # -- scopes: extra dimensions of one period (unit, node, section ...) ----
     def scope_items(self) -> list[tuple[str, dict]]:
@@ -319,14 +316,6 @@ def check_request(where: str, request: dict) -> None:
     transport = request.get("transport")
     if transport not in TRANSPORTS:
         raise SpecError(f"{where}: request.transport must be one of {TRANSPORTS}")
-    for key, method in (("required_native_body", "POST"), ("required_native_query", "GET")):
-        if key in request:
-            binding = request[key]
-            if (transport != "component" or request.get("method", "POST") != method
-                    or not isinstance(binding, dict) or not binding
-                    or not all(isinstance(k, str) and k for k in binding)
-                    or (method == "GET" and not all(isinstance(v, str) and v for v in binding.values()))):
-                raise SpecError(f"{where}: {key} needs a bound {method} component request")
     path = request.get("path")
     if path is None and transport == "ui":
         pass  # a UI export is identified by its form, not an endpoint
@@ -338,11 +327,6 @@ def check_request(where: str, request: dict) -> None:
         for key in ("frame", "component", "call"):
             if not isinstance(request.get(key), str):
                 raise SpecError(f"{where}: component transport needs request.{key}")
-    if transport == "finereport":
-        date_field = request.get("date_field")
-        if (not isinstance(request.get("frame"), str) or not isinstance(request.get("site_menu"), dict)
-                or not isinstance(request.get("set"), dict) or date_field not in request["set"]):
-            raise SpecError(f"{where}: finereport transport needs request.frame, site_menu, set and its date_field")
     if transport == "ui":
         if not isinstance(request.get("frame"), str) or request.get("action") not in ("query", "export", "list", "record",
                                                                                       "options"):
@@ -363,8 +347,7 @@ def check_request(where: str, request: dict) -> None:
                                      or not template_set or not all(isinstance(k, str) and k for k in template_set)):
         raise SpecError(f"{where}: request.template_body_set is a fetch's field -> value map, without its own body")
     menu_entry = request.get("site_menu")
-    if menu_entry is not None and not (isinstance(menu_entry, dict)
-                                       and (str(menu_entry.get("route", "")).startswith("/") or menu_entry.get("route") == "spotgoodsSum")
+    if menu_entry is not None and not (isinstance(menu_entry, dict) and str(menu_entry.get("route", "")).startswith("/")
                                        and (menu_entry.get("source") is None
                                             or (isinstance(menu_entry["source"], str) and menu_entry["source"]))):
         raise SpecError(f"{where}: request.site_menu needs the menu entry's route (and optionally its infoCode source)")

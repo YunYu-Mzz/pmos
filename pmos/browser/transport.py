@@ -38,14 +38,78 @@ import json
 import re
 import time
 from pathlib import Path
-from urllib.parse import parse_qs, urlencode, urlsplit
+from urllib.parse import urlencode, urlsplit
 
 from .. import platform
 from ..faults import DriverLost, Fault, driver_gone
-from ..validate import CAPTURE_TYPE, Response
-from . import challenge, finereport, ui
+from ..validate import CAPTURE_TYPE, EMPTY_QUERY_TYPE, Response, _empty
+from . import challenge, ui
 
 MAX_RESPONSE_BYTES = 64 * 1024 * 1024
+# Before 查询, the page's own requests are let finish: about a second after an Anhui work-page report opens it
+# queries its default date itself (2026-11-27 12:07 probe), and sent after our 查询 that answer was taken for ours.
+PRE_QUERY_QUIET_SECONDS = 1.0
+PRE_QUERY_QUIET_LIMIT = 5.0
+_DAY = re.compile(r"\d{4}-\d{2}-\d{2}")
+
+
+def _body_dates(request) -> set:
+    """The YYYY-MM-DD dates in a request's plain body (none for an encrypted or binary one)."""
+    try:
+        body = request.post_data
+    except Exception:
+        return set()
+    return set(_DAY.findall(body)) if isinstance(body, str) else set()
+
+
+def _dates_agree(request, wanted: set) -> bool:
+    """A request whose plain body names days answers our 查询 only if one of them is a day we asked for.
+
+    The page's own query for its default day goes to the same path (Anhui 2026-11-27: 省系统负荷预测 dateTime
+    11-27 while we asked 11-25; 申报总调频容量及均价 date 11-27 while we asked 11-28)."""
+    if not wanted:
+        return True
+    dates = _body_dates(request)
+    return not dates or bool(dates & wanted)
+
+
+class _FrameTraffic:
+    """The page's XHRs from opening a report on, so that 查询 is clicked only once they are answered."""
+
+    def __init__(self, page):
+        self.page, self.pending = page, {}
+        self.last = asyncio.get_running_loop().time()
+        page.on("request", self._sent)
+        page.on("requestfinished", self._done)
+        page.on("requestfailed", self._done)
+
+    def _sent(self, request) -> None:
+        try:
+            if (request.resource_type in ("xhr", "fetch")
+                    and urlsplit(request.url).path not in platform.NATIVE_BACKGROUND_PATHS):
+                self.pending[request] = request.frame
+                self.last = asyncio.get_running_loop().time()
+        except Exception:
+            pass
+
+    def _done(self, request) -> None:
+        if self.pending.pop(request, None) is not None:
+            self.last = asyncio.get_running_loop().time()
+
+    def detach(self) -> None:
+        self.page.remove_listener("request", self._sent)
+        self.page.remove_listener("requestfinished", self._done)
+        self.page.remove_listener("requestfailed", self._done)
+
+    async def quiet(self, frame) -> None:
+        """No request of this frame open and none for PRE_QUERY_QUIET_SECONDS; at most PRE_QUERY_QUIET_LIMIT."""
+        loop = asyncio.get_running_loop()
+        deadline = loop.time() + PRE_QUERY_QUIET_LIMIT
+        while loop.time() < deadline:
+            if (not any(owner == frame for owner in self.pending.values())
+                    and loop.time() - self.last >= PRE_QUERY_QUIET_SECONDS):
+                return
+            await asyncio.sleep(0.05)
 
 
 def _matches_request_body(request, expected: dict | None) -> bool:
@@ -66,24 +130,6 @@ def _matches_request_body(request, expected: dict | None) -> bool:
     except Exception:
         return False
 
-
-def _bound_component_body(request, required):
-    # Compare typed JSON, including all nested filter fields if specified.
-    # A boolean page or a nested boolean in place of a numeric filter is different.
-    try:
-        body = request.post_data_json
-        for path, wanted in required.items():
-            value = body
-            for key in path.split("."):
-                value = value[key]
-            if json.dumps(value, sort_keys=True, allow_nan=False) != json.dumps(wanted, sort_keys=True, allow_nan=False):
-                return False
-        return bool(required)
-    except Exception:
-        # Playwright can fail to decode opaque native payloads. Abort the route.
-        return False
-
-
 _FETCH_JS = """async args => {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), args.timeout);
@@ -102,16 +148,14 @@ _FETCH_JS = """async args => {
 
 # Vue 2 component lookup shared by the component scripts: by component name
 # (case-insensitive; "*" = any name) and optional exact field values, e.g.
-# {"viewId": "<menu guid>"} or {"queryUrl": "<the path it queries>"}; "*function" = any
-# function, for a view that has no name and no field of its own to tell it by.
+# {"viewId": "<menu guid>"} or {"queryUrl": "<the path it queries>"}.
 _FIND = """
   const pmosFind = (name, match) => {
     const roots = [...document.querySelectorAll('*')].map(e => e.__vue__).filter(Boolean);
     const seen = new Set(), found = [];
     const walk = v => { if (!v || seen.has(v)) return; seen.add(v);
       if (v.$options && (name === '*' || String(v.$options.name || '').toLowerCase() === name.toLowerCase())
-          && Object.entries(match || {}).every(([k, x]) => x === '*function' ? typeof v[k] === 'function'
-                                                                             : JSON.stringify(v[k]) === JSON.stringify(x))) found.push(v);
+          && Object.entries(match || {}).every(([k, x]) => JSON.stringify(v[k]) === JSON.stringify(x))) found.push(v);
       (v.$children || []).forEach(walk); };
     roots.forEach(r => walk(r.$root || r));
     return found;
@@ -132,12 +176,6 @@ _FIND = """
     }
   };
 """
-
-_INSPECT_JS = "args => {" + _FIND + """
-  const vm = pmosOne(args.component, args.match);
-  return {queryParam: JSON.parse(JSON.stringify(vm.queryParam === undefined ? null : vm.queryParam)),
-          methods: Object.keys((vm.$options && vm.$options.methods) || {})};
-}"""
 
 _COMPONENT_JS = "args => {" + _FIND + """
   const vm = pmosOne(args.component, args.match);
@@ -492,9 +530,6 @@ class RequestGate:
         self.counts = {"business": 0, "auth": 0, "static": 0, "blocked": 0}
         self.blocked: list[str] = []
         self.closed = False
-        self.required_body = None
-        self.required_query = None
-        self.admitted = None
 
     def _ours(self, frame) -> bool:
         while frame is not None:
@@ -518,18 +553,10 @@ class RequestGate:
             if parsed.path in platform.GATE_AUTH_PATHS:
                 self.counts["auth"] += 1
                 return await route.continue_()
-            guarded_path = (self.required_body is not None or self.required_query is not None) and self.expected[1] == parsed.path
-            if not guarded_path and request.method in ("GET", "HEAD") and request.resource_type in platform.GATE_STATIC_TYPES:
+            if request.method in ("GET", "HEAD") and request.resource_type in platform.GATE_STATIC_TYPES:
                 self.counts["static"] += 1
                 return await route.continue_()
-            if (self.expected == (request.method, parsed.path) and self.counts["business"] == 0 and not self.closed
-                    and (self.required_query is None or (frame == self.frame and all(
-                        parse_qs(parsed.query, keep_blank_values=True).get(k) == [v]
-                        for k, v in self.required_query.items())))
-                    and (self.required_body is None or (frame == self.frame and
-                         _bound_component_body(request, self.required_body)))):
-                if self.required_body is not None or self.required_query is not None:
-                    self.admitted = request
+            if self.expected == (request.method, parsed.path) and self.counts["business"] == 0 and not self.closed:
                 self.counts["business"] += 1
                 return await route.continue_()
         self.counts["blocked"] += 1
@@ -624,7 +651,6 @@ class PageTransport:
         # (old page) -> a fresh page of the same role; set by whoever attached (cli._browser).
         self.reopen = None
         self.opened_at = time.monotonic()
-        self.finereport_sessions: dict[str, float] = {}     # report -> when its session last answered
         self._watch(page)
 
     def _watch(self, page) -> None:
@@ -756,27 +782,12 @@ class PageTransport:
         kind = request["transport"]
         if kind == "fetch":
             return await self._fetch(request)
-        if kind == "component" and request.get("action") == "inspect":
-            with self.templates.window():
-                return await self._inspect(request)
         if kind in ("component", "native"):
             with self.templates.window():
                 return await self._call(request)
         if kind == "ui":
             with self.templates.window():
                 return await self._ui(request)
-        if kind == "finereport" and request.get("action") == "probe":
-            return await finereport.probe(self.page, request, _Expect, self.timeout)
-        if kind == "finereport":
-            frame = await finereport.open_report(self.page, request, self.timeout, self.finereport_sessions)
-            form = request.get("form") or {}
-            # The form's own widgets (a date and dropdowns), or its one date under the request's own field.
-            fields = (dict(request["set"]) if form.get("widgets_in_set")
-                      else {form.get("date_widget", finereport.DATE_WIDGET): request["set"][request["date_field"]]})
-            report = form.get("view") == "report"
-            return await finereport.query_day(self.page, frame, fields, _Expect, self.timeout, self.finereport_sessions, request["frame"],
-                                              stages=finereport.REPORT_STAGES if report else finereport.STAGES,
-                                              path=finereport.REPORT_PATH if report else finereport.PATH)
         raise Fault("transport_unknown", "local")
 
     async def _fetch(self, request: dict) -> Response:
@@ -842,17 +853,6 @@ class PageTransport:
                     await self._wait_for(frame, condition, "preflight_condition_unmet")
             self.last_preflight = gate.summary()
 
-    async def _inspect(self, request: dict) -> Response:
-        """A report's form as its component holds it (preflight opened it, the gate up): nothing is called, nothing sent."""
-        frame = await ui.ensure_frame(self.page, request, self.timeout)
-        target = {"component": request["component"], "match": request.get("match")}
-        await self._wait_for(frame, target, "component_missing")
-        try:
-            found = await frame.evaluate(_INSPECT_JS, target)
-        except Exception as exc:
-            raise Fault(_page_error(exc, "component_missing"), "local", unsent=True) from None
-        return Response(200, "application/json", json.dumps({"status": 0, "data": found}, ensure_ascii=False).encode())
-
     async def _call(self, request: dict) -> Response:
         """Trigger the page's own code and keep the response it causes on ``path``."""
         target = {"component": request.get("component"), "match": request.get("match")}
@@ -879,22 +879,13 @@ class PageTransport:
         # A request may wait longer than the policy default (e.g. a blank-option probe).
         wait = max(float(request.get("timeout") or self.timeout), self.timeout)
         gate = self._gate(frame, (request["method"], path))
-        required_body = request.get("required_native_body")
-        required_query = request.get("required_native_query")
-        scoped = required_body is not None or required_query is not None
-        if scoped:
-            if not isinstance(gate, RequestGate):
-                raise Fault("native_request_gate_required", "local", unsent=True)
-            gate.required_body = required_body
-            gate.required_query = required_query
         try:
             await frame.evaluate(_QUIET_JS, int(wait * 1000) + 5000)
             if blob:
                 await frame.evaluate("() => { window.__pmosBlob = null; return true; }")
             async with gate:
                 async with _Expect(self.page, "response",
-                                   lambda r: urlsplit(r.url).path == path and r.request.method == request["method"]
-                                   and (not scoped or r.request == gate.admitted),
+                                   lambda r: urlsplit(r.url).path == path and r.request.method == request["method"],
                                    timeout=wait * 1000) as captured:
                     try:
                         await frame.evaluate(script, args)
@@ -908,8 +899,7 @@ class PageTransport:
                     # whether the page sent the business request at all (a form
                     # that refuses a blank option sends nothing).
                     if await gate.unsent():
-                        raise Fault("page_sent_nothing", "local", unsent=True,
-                                    detail={"blocked_paths": gate.summary().get("blocked_paths", [])[:8]}) from None
+                        raise Fault("page_sent_nothing", "local", unsent=True) from None
                     raise Fault("network_error", "network") from None
                 # A JSON reply to an export is the site's answer (e.g. 40302), not a file to wait for.
                 if blob and 200 <= response.status < 300 and "json" not in response.headers.get("content-type", "").lower():
@@ -990,6 +980,14 @@ class PageTransport:
         raise Fault(code, "local")
 
     async def _ui(self, request: dict) -> Response:
+        traffic = _FrameTraffic(self.page) if request.get("action") in ("query", "export") else None
+        try:
+            return await self._ui_steps(request, traffic)
+        finally:
+            if traffic is not None:
+                traffic.detach()
+
+    async def _ui_steps(self, request: dict, traffic) -> Response:
         try:
             await ui.bring_forward(self.page)
             frame = await ui.ensure_frame(self.page, request, self.timeout)
@@ -1001,11 +999,27 @@ class PageTransport:
             if driver_gone(exc):
                 raise
             raise Fault("page_step_failed", "local", unsent=True, detail={"error": type(exc).__name__}) from None
+        if frame is self.page.main_frame and request.get("menu") and request["action"] not in ("list", "record"):
+            # A report the work page shows itself (Anhui's 省间现货 curves and tables, 2026-11-27): no iframe
+            # opens, so ensure_frame clicked nothing. Choose the leaf here and let its banner name it first.
+            try:
+                await ui.select_menu(self.page, request["menu"], self.timeout,
+                                     hover_exit=bool(request.get("menu_hover_exit")))
+                await ui.confirm_main_page_report(self.page, frame, request["menu"][-1], self.timeout)
+                await ui.settled(frame, self.timeout)
+            except Fault as fault:
+                raise Fault(fault.code, fault.category, http_status=fault.http_status, unsent=True,
+                            detail=fault.detail) from None
+            except Exception as exc:
+                if driver_gone(exc):
+                    raise
+                raise Fault("page_step_failed", "local", unsent=True, detail={"error": type(exc).__name__}) from None
         if request["action"] in ("list", "record"):
             try:
                 if request.get("menu"):
                     await ui.select_menu(self.page, request["menu"], self.timeout,
                                          hover_exit=bool(request.get("menu_hover_exit")))
+                    await ui.confirm_main_page_report(self.page, frame, request["menu"][-1], self.timeout)
                     await ui.settled(frame, self.timeout)
                 if request["action"] == "list":
                     return await self._ui_list(frame, request)
@@ -1057,22 +1071,90 @@ class PageTransport:
                 raise Fault("selected_model_missing", "local", unsent=True)
             selected_match[body_key] = model
 
+        if traffic is not None:
+            await traffic.quiet(frame)
+        # The days asked for: a plain request body naming other days is the page's own query, not ours.
+        wanted_dates = {f["value"] for f in request.get("fields", [])
+                        if f.get("kind", "date") == "date" and isinstance(f.get("value"), str)
+                        and _DAY.fullmatch(f["value"])}
+
+        # Only the answer to a request the page sent after our 查询: opening a work-page report or changing its
+        # date makes the page query by itself, and three Anhui reports share one encrypted dynamicTable path, so a
+        # late answer to that earlier request was taken for ours (2026-11-27: 平衡裕度 for 11-28 kept 11-26's day).
+        sent = set()
+
+        def same_report(req) -> bool:
+            path = urlsplit(req.url).path
+            return (req in sent and req.frame == frame and req.resource_type in ("xhr", "fetch")
+                    and path not in platform.NATIVE_BACKGROUND_PATHS
+                    and (not request.get("path") or path == request["path"]))
+
         def from_report(response) -> bool:
             req = response.request
-            path = urlsplit(req.url).path
-            return (req.frame == frame and req.resource_type in ("xhr", "fetch")
-                    and path not in platform.NATIVE_BACKGROUND_PATHS
-                    and (not request.get("path") or path == request["path"])
-                    and _matches_request_body(req, selected_match))
+            return same_report(req) and _matches_request_body(req, selected_match) and _dates_agree(req, wanted_dates)
 
+        answers = []
+        # Every answer of this report after 查询, ours or for another day, in arrival order: (ours, path).
+        arrivals = []
+
+        def note(sent_request) -> None:
+            sent.add(sent_request)
+
+        def collect(response) -> None:
+            if from_report(response):
+                answers.append(response)
+                arrivals.append((True, urlsplit(response.request.url).path))
+            elif same_report(response.request) and not _dates_agree(response.request, wanted_dates):
+                arrivals.append((False, urlsplit(response.request.url).path))
+        self.page.on("request", note)
+        self.page.on("response", collect)
+        # A report may answer its 查询 slowly: 1日前通道可用容量 took 32 s on 2026-11-27 (policy default 45 s).
+        wait = max(float(request.get("timeout") or self.timeout), self.timeout)
         try:
-            async with _Expect(self.page, "response", from_report, timeout=self.timeout * 1000) as captured:
+            async with _Expect(self.page, "response", from_report, timeout=wait * 1000) as captured:
                 await (await ui.button(frame, request.get("query_button", "查询"))).click()
             query = await captured.value
             query_body = await query.body()
             await ui.settled(frame, self.timeout)
             if request["action"] == "query":
+                # The last answer to our 查询, as for an export below.
+                await _settle_answers(answers)
+                if answers and answers[-1] is not query:
+                    query = answers[-1]
+                    query_body = await query.body()
+                if request.get("answer_has_date") and wanted_dates:
+                    # An encrypted request body shows no day: the answer itself must name the day asked for
+                    # (可再生能源富余程度, 省内电力平衡裕度: 2026-11-27 12:07, each answer named its query's day).
+                    bodies = [(answer, await answer.body()) for answer in answers]
+                    dated = [(answer, body) for answer, body in bodies
+                             if any(day.encode() in body for day in wanted_dates)]
+                    if dated:
+                        query, query_body = dated[-1]
+                    elif not _answer_has_no_data(query_body):
+                        raise Fault("answer_date_missing", "site_data")
                 return Response(query.status, query.headers.get("content-type", ""), query_body)
+            # One 查询 may be answered more than once and the export is built from what the page shows (Anhui
+            # 售电公司结算总体情况 2026-11-27: first data null, then the row; exporting after the first answer gave no
+            # file and waited 47 s). Export after the last answer, and not at all when it holds no data.
+            await _settle_answers(answers)
+            await ui.settled(frame, self.timeout)
+            if answers and answers[-1] is not query:
+                query = answers[-1]
+                query_body = await query.body()
+            # No export when no answer to our 查询 carried data (2.65, again from 2.75). 2.72 exported anyway and
+            # waited a little for the file; the page still showed the rows of its own default day then (Anhui
+            # 申报总调频容量及均价 2026-11-27: opened on 11-27 with one row, asked for 11-28 it answered an empty list
+            # and cleared the table within 0.6 s), so the file held 11-27's row under the date 11-28 typed in its
+            # box: a day not yet published looked published.
+            if _none_has_data([await answer.body() for answer in answers]):
+                return Response(query.status, EMPTY_QUERY_TYPE, query_body)
+            # The export is built from what the page shows: an answer for another day after ours, on the same path,
+            # may have replaced our rows (申报总调频容量及均价 2026-11-27: files of 11-28 holding 11-27's row).
+            ours_path = urlsplit(answers[-1].request.url).path if answers else None
+            later = arrivals[max(i for i, (ours, _path) in enumerate(arrivals) if ours) + 1:] \
+                if any(ours for ours, _path in arrivals) else []
+            if any(path == ours_path for _ours, path in later):
+                raise Fault("query_answer_superseded", "site_data")
             async with _Expect(self.page, "download", timeout=self.timeout * 1000) as event:
                 await (await ui.button(frame, request.get("export_button", "导出"))).click()
             return await self._downloaded(await event.value)
@@ -1080,6 +1162,9 @@ class PageTransport:
             raise
         except Exception:
             raise Fault("network_error", "network") from None
+        finally:
+            self.page.remove_listener("response", collect)
+            self.page.remove_listener("request", note)
 
     async def _downloaded(self, download, name: str = "") -> Response:
         if await download.failure():
@@ -1146,6 +1231,33 @@ class PageTransport:
 _IMAGES_JS = """images => images.filter(i => i.complete && i.naturalWidth >= 200 && i.naturalHeight >= 100
   && i.getClientRects().length).map(i => i.currentSrc)"""
 _TABLES_JS = """tables => tables.map(t => [...t.querySelectorAll('tr')].map(r => [...r.querySelectorAll('th,td')].map(c => c.innerText.trim())))"""
+
+
+async def _settle_answers(answers: list, *, quiet: float = 1.5, limit: float = 10.0) -> None:
+    """Wait until the page's answers to one 查询 have stopped coming for ``quiet`` seconds (at most ``limit``)."""
+    loop = asyncio.get_running_loop()
+    deadline = loop.time() + limit
+    seen, since = len(answers), loop.time()
+    while loop.time() < deadline:
+        await asyncio.sleep(0.1)
+        if len(answers) != seen:
+            seen, since = len(answers), loop.time()
+        elif loop.time() - since >= quiet:
+            return
+
+
+def _none_has_data(bodies: list) -> bool:
+    """The export is skipped only when there were answers and none of them carried data (2.65)."""
+    return bool(bodies) and all(_answer_has_no_data(body) for body in bodies)
+
+
+def _answer_has_no_data(body: bytes) -> bool:
+    """A JSON query answer whose ``data`` is present and empty (as a json response spec counts it empty)."""
+    try:
+        answer = json.loads(body)
+    except (ValueError, UnicodeDecodeError, TypeError):
+        return False
+    return isinstance(answer, dict) and "data" in answer and _empty(answer["data"])
 
 
 def _page_error(exc: Exception, default: str) -> str:

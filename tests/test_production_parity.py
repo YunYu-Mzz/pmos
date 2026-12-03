@@ -168,86 +168,6 @@ class IsolationStreak(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.engine.dataset_holds()["report"]["reason"], "repeated_isolation:http_error")
         self.assertEqual([r["path"] for r in self.transport.sent], ["/px-test/report", "/px-test/other"])
 
-    async def test_a_stage_that_refuses_the_answer_keeps_it_and_its_status(self):
-        """Liaoning r20 2026-11-02 00:29: the event said 200, the row nothing, and the answer was gone."""
-        from pmos.faults import Fault
-        self.transport.queue.append(Fault("finereport_report_structure_changed", "site_data", http_status=200,
-                                          body=b"<html>no report</html>"))
-        await self.ticks(1)
-        row = self.engine.ledger.db.execute("SELECT id, outcome, http_status, reason FROM attempts ORDER BY id DESC").fetchone()
-        self.assertEqual(tuple(row)[1:], ("failed", 200, "finereport_report_structure_changed"))
-        kept = [p for p in self.engine.quarantine.root.rglob("*.bin")]
-        self.assertEqual([p.read_bytes() for p in kept], [b"<html>no report</html>"])
-        self.assertIn(f"attempt_{row['id']}", str(kept[0]))
-
-    async def test_a_network_fault_records_no_status_and_keeps_nothing(self):
-        from pmos.faults import Fault
-        self.transport.queue.append(Fault("network_error", "network", http_status=502, body=b"gateway"))
-        await self.ticks(1)
-        row = self.engine.ledger.db.execute("SELECT outcome, http_status FROM attempts ORDER BY id DESC").fetchone()
-        self.assertEqual(tuple(row), ("unknown", None))
-        self.assertEqual(list(self.engine.quarantine.root.rglob("*.bin")), [])
-
-    async def test_a_large_table_goes_past_a_failed_item_until_its_limit_in_a_row(self):
-        from pmos.faults import Fault
-        path = self.engine.province.datasets_dir / "report.json"
-        value = json.loads(path.read_text())
-        value["source"] = {"isolation_streak": 2}
-        path.write_text(json.dumps(value))
-        refusal = lambda: Fault("finereport_report_structure_changed", "site_data", http_status=200, body=b"x")
-        self.transport.queue.append(refusal())
-        await self.ticks(1)
-        self.assertEqual(self.engine.dataset_holds(), {}, "one failed item: the next one is asked")
-        self.clock.advance(20)
-        await self.ticks(1)
-        self.assertEqual(self.engine.dataset_holds(), {}, "the next answered, so the run of failures is over")
-        self.transport.queue.extend([refusal(), refusal()])
-        self.clock.advance(20)
-        await self.ticks(1)
-        self.assertEqual(self.engine.dataset_holds(), {})
-        self.clock.advance(20)
-        await self.ticks(1)
-        self.assertEqual(self.engine.dataset_holds()["report"]["reason"], "repeated_isolation:finereport_report_structure_changed")
-
-    async def test_a_released_stage_failure_is_asked_once_more_and_saved(self):
-        from pmos.faults import Fault
-        self.transport.queue.append(Fault("finereport_report_structure_changed", "site_data", http_status=200, body=b"x"))
-        await self.ticks(1)
-        ledger = self.engine.ledger
-        attempt = ledger.db.execute("SELECT id, period, scope FROM attempts ORDER BY id DESC").fetchone()
-        self.assertTrue(ledger.consumed("report", attempt["period"], attempt["scope"]))
-        with self.assertRaisesRegex(ValueError, "approval"):
-            ledger.release_stage_failure(attempt["id"], " ")
-        self.assertEqual(ledger.release_stage_failure(attempt["id"], "同意")[0], attempt["id"])
-        task = ledger.task("report", attempt["period"], attempt["scope"])
-        self.assertEqual((task["status"], task["reason"]), ("pending", f"released_stage_failure:{attempt['id']}"))
-        self.assertFalse(ledger.consumed("report", attempt["period"], attempt["scope"]))
-        with self.assertRaisesRegex(ValueError, "already_released"):
-            ledger.release_stage_failure(attempt["id"], "同意")
-        before = len(self.transport.sent)
-        for _ in range(8):
-            self.clock.advance(20)
-            await self.ticks(1)
-        self.assertGreater(len(self.transport.sent), before)
-        self.assertEqual(ledger.task("report", attempt["period"], attempt["scope"])["status"], "saved")
-        row = ledger.db.execute("SELECT outcome, reason FROM attempts WHERE id=?", (attempt["id"],)).fetchone()
-        self.assertEqual(tuple(row), ("failed", "finereport_report_structure_changed"), "the history keeps what was recorded")
-
-    async def test_only_a_stage_failure_of_an_isolated_item_can_be_released(self):
-        ledger = self.engine.ledger
-        other = ledger.begin("collect", "report", TODAY, "")
-        ledger.finish(other, "failed", http_status=500, reason="http_error")
-        with self.assertRaisesRegex(ValueError, "not_a_stage_failure"):
-            ledger.release_stage_failure(other, "同意")
-        sample = ledger.begin("sample", "other", TODAY, "")
-        ledger.finish(sample, "failed", http_status=200, reason="finereport_report_structure_changed")
-        with self.assertRaisesRegex(ValueError, "not_a_stage_failure"):
-            ledger.release_stage_failure(sample, "同意")
-        collected = ledger.begin("collect", "other", TODAY, "")
-        ledger.finish(collected, "failed", http_status=200, reason="finereport_report_structure_changed")
-        with self.assertRaisesRegex(ValueError, "not_isolated_for_it"):
-            ledger.release_stage_failure(collected, "同意")
-
     async def test_five_40302_denials_in_a_row_pause_the_dataset(self):
         from pmos.engine import DENIAL_STREAK
         path = self.engine.province.datasets_dir / "report.json"
@@ -508,6 +428,31 @@ class Preflight(unittest.IsolatedAsyncioTestCase):
         self.clock.advance(20)
         await engine.tick()
         self.assertEqual([r["path"] for r in transport.sent], ["/px-test/other"], "other datasets continue")
+
+    async def test_a_preflight_that_never_returns_is_stopped_and_defers_the_dataset(self):
+        """Watch 2.74 (Liaoning 2026-11-27 11:37-11:45): a page script that never returned held the watch."""
+        import asyncio
+        from unittest.mock import patch
+        import pmos.engine as engine_module
+        spec = dataset("page_report", start=TODAY)
+        spec["request"] = {"transport": "component", "frame": "#/info/x", "component": "c", "path": "/px-test/p",
+                           "set": {"date": "{date}"}, "call": "queryPage"}
+        spec["response"] = {"kind": "json"}
+        province = make_province(self.tmp.path, [spec])
+        transport = FakeTransport(self.clock, default=envelope())
+
+        async def preflight(request):
+            await asyncio.Event().wait()            # never set
+        transport.preflight = preflight
+        engine = Engine(province, transport, instance=self.tmp.path / "var", clock=self.clock)
+        self.addCleanup(engine.ledger.close)
+        engine.state.set_control(collect=True)
+        with patch.object(engine_module, "PREFLIGHT_CEILING_FACTOR", 0.05 / province.policy.request_timeout_seconds):
+            await engine.tick()
+        self.assertEqual(transport.sent, [])
+        self.assertEqual(engine.ledger.unsettled(), [])
+        self.assertEqual(engine.dataset_holds()["page_report"]["reason"], "preflight_deferred:preflight_timeout")
+        self.assertIsNone(engine.state.blocked())
 
     async def test_a_passed_preflight_marks_the_request_so_send_does_not_prepare_twice(self):
         spec = dataset("page_report", start=TODAY)
@@ -1454,58 +1399,6 @@ class UnlistedBootstrapOption(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(engine.ledger.db.execute("SELECT status FROM tasks").fetchone()[0], "pending")
 
 
-class InterruptedAnswer(unittest.IsolatedAsyncioTestCase):
-    """Liaoning 2026-11-01 16:21: systemctl stop killed the driver too; a 0.4 s query waited out 45 s as network_error."""
-
-    async def asyncSetUp(self):
-        self.tmp = TempDir()
-        self.addCleanup(self.tmp.cleanup)
-        self.clock = Clock()
-        province = make_province(self.tmp.path, [dataset("load", start=TODAY, response="json")],
-                                 policy={"response_interval_seconds": 1, "isolate_items": ["unknown"], "isolation_streak": 1})
-        answer = Response(200, "application/json", json.dumps({"status": 0, "data": [{"v": 1}]}).encode())
-        self.transport = FakeTransport(self.clock, default=answer)
-        self.transport.queue = [Fault("network_error", "network")]
-        self.engine = Engine(province, self.transport, instance=self.tmp.path / "var", clock=self.clock)
-        self.addCleanup(self.engine.ledger.close)
-        self.engine.state.set_control(collect=True)
-        await self.engine.tick()
-        self.assertEqual(self.engine.state.blocked()["reason"], "network_error")
-        self.attempt = self.engine.ledger.db.execute("SELECT MAX(id) FROM attempts").fetchone()[0]
-        self.engine.state.clear_block("network_error")
-        self.clock.advance(5)
-
-    async def test_without_a_release_the_item_is_isolated_and_its_report_paused(self):
-        await self.engine.tick()
-        self.assertEqual(len(self.transport.sent), 1, "never sent again")
-        self.assertEqual(self.engine.ledger.task("load", TODAY)["reason"], "isolated:consumed_identity_requires_review")
-        self.assertIn("load", self.engine.state.read("dataset_holds"))
-
-    async def test_released_it_is_asked_once_more_and_saved(self):
-        self.engine.ledger.release_interrupted(self.attempt, "同意")
-        await self.engine.tick()
-        self.assertEqual(len(self.transport.sent), 2)
-        self.assertEqual(self.engine.ledger.task("load", TODAY)["status"], "saved")
-        self.assertFalse(self.engine.state.read("dataset_holds", {}) or {})
-        row = self.engine.ledger.db.execute("SELECT outcome, reason FROM attempts WHERE id=?", (self.attempt,)).fetchone()
-        self.assertEqual(tuple(row), ("unknown", "network_error"), "the history keeps what was recorded")
-
-    async def test_an_item_already_isolated_for_it_can_still_be_released(self):
-        await self.engine.tick()
-        self.engine.ledger.release_interrupted(self.attempt, "同意")
-        self.assertEqual(self.engine.ledger.task("load", TODAY)["status"], "pending")
-
-    def test_only_an_answer_lost_with_no_status_can_be_released_once_with_the_users_words(self):
-        ledger = self.engine.ledger
-        with self.assertRaisesRegex(ValueError, "approval_required"):
-            ledger.release_interrupted(self.attempt, " ")
-        ledger.release_interrupted(self.attempt, "同意")
-        with self.assertRaisesRegex(ValueError, "already_released"):
-            ledger.release_interrupted(self.attempt, "同意")
-        with self.assertRaisesRegex(ValueError, "not_an_interrupted_answer"):
-            ledger.release_interrupted(999, "同意")
-
-
 class MidnightAndUnsent(unittest.IsolatedAsyncioTestCase):
     """Liaoning 2026-11-01 00:03: the midnight SSO refresh met a page operation; nothing was sent, a lane paused 1 h."""
 
@@ -1609,90 +1502,3 @@ class ExportBlankProbe(unittest.IsolatedAsyncioTestCase):
         self.assertIsNone(engine.state.blocked(), "a refused probe never blocks the province")
         attempt = engine.ledger.db.execute("SELECT scope, outcome FROM attempts").fetchone()
         self.assertEqual(tuple(attempt), ("exportoption", "failed"))
-
-
-class PartialPeriods(unittest.IsolatedAsyncioTestCase):
-    """A failing page keeps the archived pages and records what is missing; nothing is asked again."""
-
-    async def test_a_failed_later_page_records_a_partial_period_and_keeps_the_answer(self):
-        tmp = TempDir()
-        self.addCleanup(tmp.cleanup)
-        clock = Clock()
-        spec = dataset("prices", start=TODAY, response="json")
-        spec["request"] = {"transport": "fetch", "method": "POST", "path": "/px-test/prices",
-                           "body": {"data": {"date": "{date}"}, "pageInfo": {"pageNum": 1, "pageSize": 2}},
-                           "pagination": {"page": "pageInfo.pageNum", "size": "pageInfo.pageSize", "page_size": 2,
-                                          "records": "data.list", "total": "data.total", "last": "data.isLastPage"}}
-        province = make_province(tmp.path, [spec], policy={"response_interval_seconds": 15,
-                                                           "isolate_items": ["unknown", "site_data"]})
-        first = {"status": 0, "data": {"list": [{"n": 1}, {"n": 2}], "total": 6, "isLastPage": False}}
-        transport = FakeTransport(clock, duration=1)
-        transport.queue += [Response(200, "application/json", json.dumps(first).encode()),
-                            Response(200, "text/html", b"<html>busy</html>")]
-        engine = Engine(province, transport, instance=tmp.path / "var", clock=clock)
-        self.addCleanup(engine.ledger.close)
-        engine.state.set_control(collect=True)
-        for _ in range(4):
-            await engine.tick()
-            clock.advance(20)
-        task = engine.ledger.task("prices", TODAY)
-        self.assertEqual(task["status"], "failed")
-        self.assertTrue(task["reason"].startswith("partial:"), task["reason"])
-        self.assertIn("failed_page=2,pages=1,records=2", task["reason"])
-        partial = engine.state.read("partial_periods")[0]
-        self.assertEqual((partial["dataset"], partial["period"], partial["failed_page"], partial["pages_saved"]),
-                         ("prices", TODAY, 2, 1))
-        self.assertIsNone(engine.state.blocked())
-        self.assertEqual(len(transport.sent), 2, "the failed page is not asked again")
-        kept = list((tmp.path / "var" / "quarantine").rglob("*.bin"))
-        self.assertEqual(len(kept), 1)
-        self.assertEqual(kept[0].read_bytes(), b"<html>busy</html>")
-        self.assertIsNone(engine.dataset_holds().get("prices"), "a partial period does not count toward a hold")
-
-
-class NetworkTimeoutIsolation(unittest.IsolatedAsyncioTestCase):
-    """With "network" isolated, a timeout skips that item (never sent again); three in a row still stop."""
-
-    def make(self, start_days_back=5):
-        tmp = TempDir()
-        self.addCleanup(tmp.cleanup)
-        self.clock = Clock()
-        first = today().fromordinal(today().toordinal() - start_days_back).isoformat()
-        province = make_province(tmp.path, [dataset("report", start=first)],
-                                 policy={"response_interval_seconds": 15,
-                                         "isolate_items": ["unknown", "site_data", "network"]})
-        self.transport = FakeTransport(self.clock, duration=1)
-        engine = Engine(province, self.transport, instance=tmp.path / "var", clock=self.clock)
-        self.addCleanup(engine.ledger.close)
-        engine.state.set_control(collect=True)
-        return engine
-
-    async def ticks(self, engine, count):
-        for _ in range(count):
-            await engine.tick()
-            self.clock.advance(20)
-
-    async def test_a_timeout_skips_the_item_and_collection_goes_on(self):
-        engine = self.make()
-        self.transport.queue += [Fault("network_error", "network"), excel(), excel()]
-        await self.ticks(engine, 3)
-        self.assertIsNone(engine.state.blocked())
-        statuses = [engine.ledger.task("report", r["body"]["date"])["status"] for r in self.transport.sent]
-        self.assertEqual(statuses, ["failed", "saved", "saved"])
-        self.assertEqual(engine.ledger.task("report", self.transport.sent[0]["body"]["date"])["reason"],
-                         "isolated:network_error")
-        self.assertEqual(len({r["body"]["date"] for r in self.transport.sent}), 3, "the timed-out item is not asked again")
-
-    async def test_three_timeouts_in_a_row_still_stop_the_province(self):
-        engine = self.make()
-        self.transport.queue += [Fault("network_error", "network")] * 3
-        await self.ticks(engine, 4)
-        self.assertEqual(engine.state.blocked()["reason"], "network_error")
-        self.assertEqual(len(self.transport.sent), 3)
-
-    async def test_an_answer_in_between_resets_the_streak(self):
-        engine = self.make()
-        self.transport.queue += [Fault("network_error", "network"), Fault("network_error", "network"), excel(),
-                                 Fault("network_error", "network"), Fault("network_error", "network"), excel()]
-        await self.ticks(engine, 6)
-        self.assertIsNone(engine.state.blocked())

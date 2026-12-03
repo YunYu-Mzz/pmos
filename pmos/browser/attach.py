@@ -121,8 +121,6 @@ async def work_page(browser, origin: str, config: dict, timeout: float = 30, *, 
         return await _prepare_work_page(named[0], config, timeout)
     if named:
         raise AttachError("work_page_not_unique")
-    if config.get("existing_only"):
-        raise AttachError("existing_work_page_missing_no_navigation")
     if config.get("adopt_url_contains"):
         kind = [page for page in pages if config["adopt_url_contains"] in page.url]
         if len(kind) > 1:

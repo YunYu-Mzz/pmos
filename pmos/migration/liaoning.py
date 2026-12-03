@@ -22,13 +22,11 @@ from __future__ import annotations
 
 import hashlib
 import json
-import re
 from collections import Counter
 from pathlib import Path
 
 from ..contracts import canonical
-from ..documents import extract as extract_documents
-from ..engine import document_identity, task_identity
+from ..engine import task_identity
 from ..faults import Fault
 from ..queue_audit import _source_rule_refs
 from ..queue_compat import QueueContext, decode_liaoning, read_json
@@ -337,25 +335,9 @@ DAILY_LANE = ("system_load", "centralized_solar_daily", "centralized_wind_daily"
               "distributed_solar_actual", "distributed_wind", "distributed_wind_actual", "generation_total_forecast",
               "generator_maintenance_capacity", "hydro_daily", "local_coal_forecast", "local_hydro_actual",
               "local_hydro_plan", "must_run_stop_units", "nuclear_total", "tie_line_dayahead", "tie_line_schedule")
-# The FineReport reports (routes moved 2026-10-23): their originals are in report_engine, 033's older ones in power_reports.
-ENGINE_LANE = ("sitewide_e38351fe661a034a", "sitewide_0353290a57044c3e", "nonmarket_generation_forecast")
-# The two weekly reports the verified queue held without a parameter rule: their originals are in advanced_reports.
-# Reports the legacy owner asked and got nothing from, or never asked (user 2026-11-01: "都按你建议的来"). They join the
-# scope still candidates: nothing is seeded until a `sample` of theirs has an answer, which makes them sampled.
-TRIAL_LANE = ("tie_line_intraday", "sitewide_deb417edc0244802", "sitewide_f95e530cd8bf1d85", "sitewide_f09e45e44534ce37",
-              "sitewide_5878dbf34cf4177a", "historical_electricity", "additional_1410113473630834688",
-              "sitewide_7a300d985f7a8cfc", "sitewide_c351e2bf9c6027aa", "sitewide_04b5500fb8e7813c", "pdbln_report_028",
-              # FineReport forms the r14 probes found mapped, with a date and at most a blank unit list.
-              "sitewide_3ebbdf40ca6ec2b1", "sitewide_bd2561ac7f825385", "sitewide_546644ece23fec6a", "sitewide_e87a7708ade1e187",
-              "sitewide_676f39b53210a68b", "sitewide_bb3ebe897b7667ff",
-              # The five .cpt reports and the day-ahead capacity, followed for one day by the r17 probes.
-              "sitewide_7bcb1dac6ce9bb94", "sitewide_31308b59070354ef", "sitewide_481d223eb622ae1f", "sitewide_cba19932160b7c7b",
-              "sitewide_9283ddfd847d1f6e", "sitewide_49aa17d82da46bfb")
-WEEKLY_LANE = ("sitewide_d86eb498e4cf0eca", "sitewide_f5d806b38bb8a248")
 DAILY_QUEUES = "state/crawlee_daily_verified_20261014/request_queues"
 DAILY_ORIGINALS = "data/2026/original/power_reports"
 DAILY_ENGINE = "data/2026/original/report_engine"
-DAILY_ADVANCED = "data/2026/original/advanced_reports"      # the two sitewide engine reports, before their route moved
 DAILY_LOAD = "data/2026/raw/system_load"
 
 
@@ -392,26 +374,6 @@ def _power_original(day_dir: Path, day: str) -> str | None:
     return verdict
 
 
-def prior_originals(root: Path, name: str) -> list[str]:
-    """Days of a report whose only original the legacy adaptation kept: the manifest's prior_outcomes, proved by its file.
-
-    sitewide_f5d806b38bb8a248's 2026-10-20 was asked on 10-21 and saved under state/local_adaptation_20261020/responses;
-    the queue started after it and the originals tree does not hold it.
-    """
-    root = Path(root).resolve()
-    if not (root / MANIFEST).is_file():
-        return []
-    source = read_manifest(root)[0]["sources"].get(name) or {}
-    saved = {item.get("raw_sha256") for item in (source.get("prior_outcomes") or {}).values() if item.get("outcome") == "saved"}
-    days = []
-    for proof in source.get("proofs") or []:
-        path = root / str(proof.get("response_file") or "")
-        if proof.get("sha256") in saved and proof.get("rows") and path.is_file() and path.resolve().is_relative_to(root):
-            if hashlib.sha256(path.read_bytes()).hexdigest() == proof["sha256"]:
-                days += [v for v in (proof.get("params") or {}).values() if isinstance(v, str) and re.fullmatch(r"\d{4}-\d{2}-\d{2}", v)]
-    return sorted(set(days))
-
-
 def daily_lane(root: Path, specs: dict, account_alias: str = "liaoning-production", names=DAILY_LANE,
                *, early_empty_consumed: bool = False) -> dict:
     """What the legacy worker completed of the daily reports, as tombstones in PMOS's own identities. Read-only.
@@ -438,13 +400,9 @@ def daily_lane(root: Path, specs: dict, account_alias: str = "liaoning-productio
         known |= {p.name for p in originals.iterdir()} if originals.is_dir() else set()
         engine = root / DAILY_ENGINE / name
         known |= {p.name for p in engine.iterdir()} if engine.is_dir() else set()
-        advanced = root / DAILY_ADVANCED / name
-        known |= {p.name for p in advanced.iterdir()} if advanced.is_dir() else set()
         load = root / DAILY_LOAD
         if name == "system_load":
             known |= {p.stem for p in load.glob("*.json")}
-        prior = prior_originals(root, name)
-        known |= set(prior)
         consumed, early, opened, failed = [], [], [], []
         for day in sorted(known):
             verdict = _power_original(originals / day, day)
@@ -452,14 +410,10 @@ def daily_lane(root: Path, specs: dict, account_alias: str = "liaoning-productio
                 for version in sorted((engine / day).glob("*/metadata.json")):
                     if json.loads(version.read_bytes()).get("nonnull_points"):
                         verdict = "saved"
-            if verdict != "saved" and advanced.is_dir():
-                for version in sorted((advanced / day).glob("*/*/metadata.json")):
-                    if json.loads(version.read_bytes()).get("row_count"):
-                        verdict = "saved"
             if name == "system_load" and (load / f"{day}.json").is_file():
                 record = json.loads((load / f"{day}.json").read_bytes()).get("record") or {}
                 verdict = "saved" if _numbers(record.get("columns")) else "early_empty"
-            if verdict == "saved" or day in prior:
+            if verdict == "saved":
                 consumed.append(day)
             elif verdict == "early_empty":
                 early.append(day)
@@ -472,122 +426,26 @@ def daily_lane(root: Path, specs: dict, account_alias: str = "liaoning-productio
             states.update({f"daily:{name}:{day}": "empty" for day in early})
             consumed = sorted(consumed + early)
         rows += [(f"daily:{name}:{day}", task_identity("liaoning", account_alias, spec, day, "")) for day in consumed]
-        # No original and no daily queue entry. It may still have been asked and interrupted: the engine queues'
-        # isolated_active_reviews say so of 09-10 and 09-13, which this report does not read.
-        never = [day for day in spec.periods_to_collect() if day not in known]
-        report[name] = {"consumed": len(consumed), "early_empty": early, "open": opened, "handled_without_original": failed,
-                        "no_original": never, **({"original_in_adaptation": prior} if prior else {})}
+        report[name] = {"consumed": len(consumed), "early_empty": early, "open": opened, "handled_without_original": failed}
     return {"rows": rows, "states": states, "per_dataset": report, "datasets": list(names),
             "early_empty_consumed": early_empty_consumed,
-            "will_be_asked": sum(len(item["open"]) + len(item["no_original"]) + (0 if early_empty_consumed else len(item["early_empty"]))
+            "will_be_asked": sum(len(item["open"]) + (0 if early_empty_consumed else len(item["early_empty"]))
                                  for item in report.values()),
             "snapshot_sha256": digest([[key, identity.key, states.get(key, "saved")] for key, identity in rows])}
 
 
-ATTACHMENT_QUEUE = "state/attachment_coverage_20261029/queue.json"
-ATTACHMENT_OPERATIONS = "state/attachment_coverage_20261029/operations"
-NATIVE_LISTS = "data/2026/original/native_lists"
-MEMBER_LANE = ("sitewide_8090c94f9cf7b256", "sitewide_b03896324973acd7", "sitewide_f1051ebc83754fde")
-
-
-def list_lane(root: Path, specs: dict, account_alias: str = "liaoning-production", *, only: list[str] | None = None,
-              resend_empty: bool = False) -> dict:
-    """The disclosure columns (``pub_*``) and the three member lists: what the legacy attachment queue holds, as tombstones in PMOS's own identities. Read-only.
-
-    A saved file is never asked again. A file the site answered with nothing (HTTP 200, 0 bytes; the legacy review
-    kept it "no retry") is recorded as empty and not asked either, unless ``resend_empty``: tombstones cannot be taken
-    back, so that is decided before the import. A file sent and never settled in any other way is recorded as unknown.
-    A file the legacy queue held for review (its title names another year) was never asked and PMOS's ``business_year``
-    leaves it out too; they are listed. The legacy list pages are not imported: a listing is of its own day, and a first
-    PMOS listing reads to the real end. ``only``: join just these columns now (a pilot); the tombstones cover every
-    column either way.
-    """
-    root = Path(root).resolve()
-    names = sorted(name for name, spec in specs.items() if name.startswith("pub_") and spec.documents)
-    by_legacy = {specs[name].source["legacy_dataset"]: name for name in names}
-    queue = json.loads(_declared(root, ATTACHMENT_QUEUE).read_bytes())
-    if queue.get("active") or queue.get("global_hold") or queue.get("source_holds"):
-        raise ValueError("legacy_attachment_queue_not_settled")
-    rows, states, report = [], {}, {name: Counter() for name in names}
-    answered, withheld, left = [], [], Counter()
-
-    def identity(job):
-        name = by_legacy[job["dataset"]]
-        return name, document_identity("liaoning", account_alias, specs[name], {"attachment": {"id": job["attachment_id"]}})
-
-    for key, job in sorted(queue["outcomes"].items()):
-        if job.get("outcome") != "saved":
-            raise ValueError("legacy_attachment_outcome_unknown:" + key)
-        name, value = identity(job)
-        rows.append((key, value))
-        report[name]["saved"] += 1
-    for key, job in sorted(queue["pending"].items()):
-        name, value = identity(job)
-        listed = {"dataset": name, "filename": job["filename"], "file_id": job["attachment_id"]}
-        if key in queue.get("scope_reviews", {}):
-            withheld.append({**listed, "title_years": queue["scope_reviews"][key].get("title_years")})
-            report[name]["withheld"] += 1
-        elif (root / ATTACHMENT_OPERATIONS / key / "issued.json").is_file():
-            review = queue.get("isolated_job_reviews", {}).get(key, {})
-            state = "empty" if str(review.get("reason", "")).startswith("settled_empty") else "unknown"
-            answered.append({**listed, "state": state})
-            report[name][state] += 1
-            if resend_empty and state == "empty":
-                left[name] += 1
-            else:
-                rows.append((key, value))
-                states[key] = state
-        else:
-            left[name] += 1
-            report[name]["queued"] += 1
-    pages = {}
-    names += [name for name in MEMBER_LANE if name in specs]
-    for name in names:
-        newest = sorted((root / NATIVE_LISTS / specs[name].source["legacy_dataset"]).glob("*/*/*/metadata.json"))
-        total = json.loads(newest[-1].read_bytes()).get("total") if newest else None
-        size = specs[name].request["pagination"]["page_size"]
-        pages[name] = max(1, -(-int(total or 0) // size))
-    datasets = names if only is None else [name for name in names if name in set(only)]
-    if only is not None and len(datasets) != len(set(only)):
-        raise ValueError("list_lane_only_unknown:" + ",".join(sorted(set(only) - set(names))))
-    asked_pages, asked_files = sum(pages[name] for name in datasets), sum(left[name] for name in datasets)
-    # Files the columns' own rule takes that the legacy queue never held (no year named, published this year), as listed so far.
-    held = {job["attachment_id"] for job in (*queue["outcomes"].values(), *queue["pending"].values())}
-    beyond = Counter()
-    for name in datasets:
-        if specs[name].documents is not None:
-            found = set()
-            for path in (root / NATIVE_LISTS / specs[name].source["legacy_dataset"]).glob("*/*/*/response.json"):
-                page = (json.loads(path.read_bytes()).get("data") or {}).get("list") or []
-                found |= {item["attachment"]["id"] for item in extract_documents(page, specs[name].documents)}
-            if found - held:
-                beyond[name] = len(found - held)
-    return {"rows": rows, "states": states, "per_dataset": {name: dict(tally) for name, tally in report.items() if tally},
-            "datasets": datasets, "columns": len(names), "answered_without_a_file": answered, "resend_empty": resend_empty,
-            "withheld_year_conflict": withheld, "first_listing_pages": asked_pages, "files_left_to_download": asked_files,
-            "first_listing_pages_all_columns": sum(pages.values()), "files_left_to_download_all_columns": sum(left.values()),
-            "files_beyond_the_legacy_queue": dict(beyond),
-            "one_snapshot": True, "will_be_asked": asked_pages + asked_files + sum(beyond.values()),
-            "snapshot_sha256": digest([[key, value.key, states.get(key, "saved")] for key, value in rows])}
-
-
-def apply_daily_lane(ledger, lane: dict, approval: str, *, source_id: str = "liaoning-daily-lane") -> dict:
-    """Offline, on the handoff's ledger: the tombstones, then these reports first in the collection order."""
+def apply_daily_lane(ledger, lane: dict, approval: str) -> dict:
+    """Offline, on the handoff's ledger: the tombstones, then the daily reports first in the collection order."""
     handoff = ledger.handoff()
     if handoff is None:
         raise ValueError("daily_lane_requires_a_handoff")
-    if lane.get("one_snapshot"):
-        # A pilot and the full lane import one snapshot. Another one means other flags (--resend-empty): tombstones are never taken back.
-        earlier = {row[0] for row in ledger.db.execute("SELECT snapshot_sha256 FROM late_legacy_imports WHERE source_id=?", (source_id,))}
-        if earlier and lane["snapshot_sha256"] not in earlier:
-            raise ValueError("lane_already_imported_with_another_snapshot")
     try:
-        imported = ledger.import_late_legacy(source_id, lane["snapshot_sha256"], lane["rows"], approval,
+        imported = ledger.import_late_legacy("liaoning-daily-lane", lane["snapshot_sha256"], lane["rows"], approval,
                                              states=lane["states"])
     except ValueError as exc:
         if str(exc) != "late_import_already_done":
             raise
-        imported = {"source_id": source_id, "added": 0, "already_done": True}
+        imported = {"source_id": "liaoning-daily-lane", "added": 0, "already_done": True}
     names = lane["datasets"]
     order = names + [name for name in handoff["scope"] if name not in names]
     seeded = handoff["seeded"] + [name for name in names if name not in handoff["seeded"]]

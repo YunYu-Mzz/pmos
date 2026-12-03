@@ -1,7 +1,5 @@
 # PMOS：三省离线适配与旧队列兼容
 
-本分支新增[冀北采集适配](docs/JIBEI_ADAPTATION.md)：182 个菜单登记，141 个首页候选规格，支持旧分页和已列附件的离线核验。查看 `python3 -m pmos jibei check`。以下轮次记录保留原验收时点。
-
 2026-10-28第五轮精确身份桥与只读补证。继续使用现有PMOS共同引擎；陕西、冀北未迁移。**网站请求为0，线上入口仍禁用，现有采集、保活、浏览器和旧队列未改。**
 
 本轮结果见[第五轮汇总](docs/PHASE_FIVE.md)：辽宁原余11条、安徽原余10条精确身份桥全部补齐，这两个固定cohort未映射均为0。辽宁用旧身份摘要在已证明的有限域中唯一复原；安徽用同菜单原生listing多链补证。旧状态、消费事实和保护项保持，身份补齐不表示原件或语义已完成。
@@ -13,14 +11,6 @@
 ## 山西迁移（2026-10-31，优先）
 
 按用户要求先切山西，标准是不低于服务器现在的效果。设计与步骤见[山西迁移](docs/SHANXI_MIGRATION.md)。依据服务器只读快照对齐了生产行为（分通道5/15秒、单项隔离、发送前预检、页面导出取Blob、空闲300秒导出固定已证明日续期、只处理已有队列），并对服务器当前原生队列做了逐条身份核对：30个数据集17,677行全部一致。切换计划覆盖原生待办12,633/13,205（其余为用户暂缓）。本轮网站请求为0。
-
-## 陕西（2026-11-04 合并）
-
-陕西的代码从 `experiments/pmos_shaanxi_20261102/` 合并进来，和合并时 `mz` 上运行的 `20261103_direct_v25` 逐文件一致。陕西和另外三省的接法不同：不走 `pmos shaanxi ...` 这些通用命令，也没有 dataset 规格。入口是 `tools/shaanxi_owner.py`，任务在 ledger 的 `sn_*` 表里，来源清单是 `provinces/shaanxi/inventory.json`。
-
-线上版本靠代码指纹固定，所以这次合并不改变线上。以后从主线部署，要走 `tools/upgrade_shaanxi_direct.py`。运行环境是 `mz` 的系统 Python 3.10.12，PDF 解析依赖见 `requirements-shaanxi.txt`。主线声明要 3.11+，在 3.10 上只有 `pmos.legacy` 和 `pmos.recovery.catalog` 用不了（`hashlib.file_digest`），陕西的代码路径用不到它们。
-
-说明见[直接采集](docs/SHAANXI_DIRECT.md)、[接入记录](docs/SHAANXI_INTEGRATION.md)、[运行笔记](docs/SHAANXI_NOTES.md)和[部署](deploy/SHAANXI_DEPLOY.md)。线上运行记录留在 `experiments/pmos_shaanxi_20261102/evidence/`，不进 Git。
 
 ## 辽宁迁移（2026-10-31）
 

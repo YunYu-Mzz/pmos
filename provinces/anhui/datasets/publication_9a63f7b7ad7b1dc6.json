@@ -7,7 +7,7 @@
   },
   "request": {
     "transport": "ui",
-    "frame": "/pxf-phdah-settlement-oinfpubgrid/#/pxf-phdah-settlement-oinfpubgrid/spotGoods/spotGoods?infoCode=",
+    "frame": "#/pxf-settlement-outnetpub/columnHomeLeftMenuNew",
     "menu": [
       "市场运营",
       "主体注册及商业运营管理",
@@ -71,7 +71,7 @@
     ],
     "download": {
       "transport": "ui",
-      "frame": "/pxf-phdah-settlement-oinfpubgrid/#/pxf-phdah-settlement-oinfpubgrid/spotGoods/spotGoods?infoCode=",
+      "frame": "#/pxf-settlement-outnetpub/columnHomeLeftMenuNew",
       "menu": [
         "市场运营",
         "主体注册及商业运营管理",

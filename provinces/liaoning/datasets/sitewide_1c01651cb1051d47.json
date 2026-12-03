@@ -59,16 +59,7 @@
         "queryParam.type": "type"
       }
     },
-    "note": "same component call as the legacy advanced/sitewide browser code",
-    "dictionary": {
-      "path": "/px-dif-settlement-infpubquery/pdblnReportController/pdblnReport013TypeList",
-      "call": "queryTypeList",
-      "field": "type",
-      "set": {
-        "queryParam.date": "{date}",
-        "queryParam.type": null
-      }
-    }
+    "note": "same component call as the legacy advanced/sitewide browser code"
   },
   "history": [
     {

@@ -1,0 +1,51 @@
+{
+ "id": "province_power_balance",
+ "name": "现货市场 → 省间现货市场 → 省内电力平衡裕度",
+ "status": "candidate",
+ "period": {
+  "kind": "day",
+  "start": "2026-01-01",
+  "end": "today",
+  "lag_days": 1
+ },
+ "request": {
+  "transport": "ui",
+  "frame": "#/pxf-settlement-outnetpub/columnHomeLeftMenuNew",
+  "menu": [
+   "现货市场",
+   "省间现货市场",
+   "省内电力平衡裕度"
+  ],
+  "action": "query",
+  "path": "/px-settlement-infpubquery/dynamicTable/dynamicTableQueryData",
+  "fields": [
+   {
+    "kind": "date",
+    "placeholder": "请选择日期",
+    "value": "{date}"
+   }
+  ],
+  "answer_has_date": true
+ },
+ "response": {
+  "kind": "json",
+  "data_field": "data.objectList.list"
+ },
+ "source": {
+  "legacy": "province_power_balance",
+  "note": "A2-20；旧采集 adapters/province_power_balance.py，每时段平衡/紧张；请求体加密（authKey/publicKey），只能走界面",
+  "probe": "11-27 10:33 只读探测（安徽采集会话，监听停着时）：点查询后页面发 /px-settlement-infpubquery/dynamicTable/dynamicTableQueryData，HTTP 200，返回结构 data.objectList.list（分页），列定义 97 列"
+ },
+ "history": [
+  {
+   "at": "2026-11-27T10:50:00+08:00",
+   "event": "written_from_probe",
+   "reason": "安徽空白字段纳入监听（用户原话“让安徽采集会话改改完让监听主对话上线”）"
+  },
+  {
+   "at": "2026-11-27T12:30:00+08:00",
+   "event": "answer_has_date",
+   "reason": "请求体加密看不出日期；12:07 探测每次答复都带所查那天，以此认答复（监听 2.67 收下过默认日期的答复）"
+  }
+ ]
+}
