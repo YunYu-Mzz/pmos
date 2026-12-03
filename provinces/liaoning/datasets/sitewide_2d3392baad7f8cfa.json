@@ -61,7 +61,7 @@
     {
       "at": "2026-11-05",
       "event": "verified_empty_is_terminal_continue_unissued_periods",
-      "approval": "修好这两项并接回22条待补任务，间隔0.5秒，采集及保活不停"
+      "authorization": "修好这两项并接回22条待补任务，间隔0.5秒，采集及保活不停"
     }
   ]
 }

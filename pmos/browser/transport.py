@@ -38,7 +38,7 @@ import json
 import re
 import time
 from pathlib import Path
-from urllib.parse import parse_qs, urlencode, urlsplit
+from urllib.parse import urlencode, urlsplit
 
 from .. import platform
 from ..faults import DriverLost, Fault, driver_gone
@@ -46,43 +46,6 @@ from ..validate import CAPTURE_TYPE, Response
 from . import challenge, finereport, ui
 
 MAX_RESPONSE_BYTES = 64 * 1024 * 1024
-
-
-def _matches_request_body(request, expected: dict | None) -> bool:
-    """Opt-in exact payload binding: ignore an older automatic query's response."""
-    if not expected:
-        return True
-    try:
-        body = request.post_data_json
-        for path, wanted in expected.items():
-            value = body
-            for part in path.split("."):
-                if not isinstance(value, dict) or part not in value:
-                    return False
-                value = value[part]
-            if value != wanted:
-                return False
-        return True
-    except Exception:
-        return False
-
-
-def _bound_component_body(request, required):
-    # Compare typed JSON, including all nested filter fields if specified.
-    # A boolean page or a nested boolean in place of a numeric filter is different.
-    try:
-        body = request.post_data_json
-        for path, wanted in required.items():
-            value = body
-            for key in path.split("."):
-                value = value[key]
-            if json.dumps(value, sort_keys=True, allow_nan=False) != json.dumps(wanted, sort_keys=True, allow_nan=False):
-                return False
-        return bool(required)
-    except Exception:
-        # Playwright can fail to decode opaque native payloads. Abort the route.
-        return False
-
 
 _FETCH_JS = """async args => {
   const controller = new AbortController();
@@ -492,9 +455,6 @@ class RequestGate:
         self.counts = {"business": 0, "auth": 0, "static": 0, "blocked": 0}
         self.blocked: list[str] = []
         self.closed = False
-        self.required_body = None
-        self.required_query = None
-        self.admitted = None
 
     def _ours(self, frame) -> bool:
         while frame is not None:
@@ -518,18 +478,10 @@ class RequestGate:
             if parsed.path in platform.GATE_AUTH_PATHS:
                 self.counts["auth"] += 1
                 return await route.continue_()
-            guarded_path = (self.required_body is not None or self.required_query is not None) and self.expected[1] == parsed.path
-            if not guarded_path and request.method in ("GET", "HEAD") and request.resource_type in platform.GATE_STATIC_TYPES:
+            if request.method in ("GET", "HEAD") and request.resource_type in platform.GATE_STATIC_TYPES:
                 self.counts["static"] += 1
                 return await route.continue_()
-            if (self.expected == (request.method, parsed.path) and self.counts["business"] == 0 and not self.closed
-                    and (self.required_query is None or (frame == self.frame and all(
-                        parse_qs(parsed.query, keep_blank_values=True).get(k) == [v]
-                        for k, v in self.required_query.items())))
-                    and (self.required_body is None or (frame == self.frame and
-                         _bound_component_body(request, self.required_body)))):
-                if self.required_body is not None or self.required_query is not None:
-                    self.admitted = request
+            if self.expected == (request.method, parsed.path) and self.counts["business"] == 0 and not self.closed:
                 self.counts["business"] += 1
                 return await route.continue_()
         self.counts["blocked"] += 1
@@ -723,12 +675,6 @@ class PageTransport:
         """Could ``send`` run now without a local failure? Never sends anything."""
         if request["transport"] != "fetch":
             return True
-        # Match get(): an expired entry must schedule the page bootstrap, not
-        # pass admission and fail after the attempt has been recorded.
-        # Keep detached entries here: readiness is also queried before the
-        # caller enables its main-frame fallback. The check below rejects
-        # them when the fallback is off; get() decides at actual dispatch.
-        self.templates.prune(keep_detached=True)
         path = request.get("template", request["path"])
         template = self.templates.items.get(path)
         if template is None:
@@ -879,22 +825,13 @@ class PageTransport:
         # A request may wait longer than the policy default (e.g. a blank-option probe).
         wait = max(float(request.get("timeout") or self.timeout), self.timeout)
         gate = self._gate(frame, (request["method"], path))
-        required_body = request.get("required_native_body")
-        required_query = request.get("required_native_query")
-        scoped = required_body is not None or required_query is not None
-        if scoped:
-            if not isinstance(gate, RequestGate):
-                raise Fault("native_request_gate_required", "local", unsent=True)
-            gate.required_body = required_body
-            gate.required_query = required_query
         try:
             await frame.evaluate(_QUIET_JS, int(wait * 1000) + 5000)
             if blob:
                 await frame.evaluate("() => { window.__pmosBlob = null; return true; }")
             async with gate:
                 async with _Expect(self.page, "response",
-                                   lambda r: urlsplit(r.url).path == path and r.request.method == request["method"]
-                                   and (not scoped or r.request == gate.admitted),
+                                   lambda r: urlsplit(r.url).path == path and r.request.method == request["method"],
                                    timeout=wait * 1000) as captured:
                     try:
                         await frame.evaluate(script, args)
@@ -990,17 +927,8 @@ class PageTransport:
         raise Fault(code, "local")
 
     async def _ui(self, request: dict) -> Response:
-        try:
-            await ui.bring_forward(self.page)
-            frame = await ui.ensure_frame(self.page, request, self.timeout)
-        except Fault:
-            raise
-        except Exception as exc:
-            # Before the report's own query: nothing of ours was sent (Anhui r23 22:14, a raw page timeout
-            # here stopped the province as ``transport_exception``). A dead driver is the engine's.
-            if driver_gone(exc):
-                raise
-            raise Fault("page_step_failed", "local", unsent=True, detail={"error": type(exc).__name__}) from None
+        await ui.bring_forward(self.page)
+        frame = await ui.ensure_frame(self.page, request, self.timeout)
         if request["action"] in ("list", "record"):
             try:
                 if request.get("menu"):
@@ -1019,24 +947,13 @@ class PageTransport:
             try:
                 for field in request.get("fields", []):
                     await ui.fill(frame, field, self.timeout)
-                if request.get("verify_date"):
-                    await ui.settled(frame, self.timeout)
                 options = await ui.select_options(frame, request["select"], self.timeout)
-                evidence = {}
-                if request.get("verify_date"):
-                    dates = [f for f in request.get("fields", []) if f.get("kind") == "date"]
-                    if len(dates) != 1:
-                        raise Fault("inventory_date_field_invalid", "local")
-                    observed = await (await ui._field(frame, dates[0])).input_value()
-                    if observed != dates[0]["value"]:
-                        raise Fault("inventory_date_changed", "local")
-                    evidence = {"observed_date": observed}
             except Fault:
                 raise
             except Exception:
                 raise Fault("network_error", "network") from None
             return Response(200, "application/json",
-                            json.dumps({"status": 0, "data": options, **evidence}, ensure_ascii=False).encode())
+                            json.dumps({"status": 0, "data": options}, ensure_ascii=False).encode())
         try:
             for field in request.get("fields", []):
                 await ui.fill(frame, field, self.timeout)
@@ -1045,25 +962,12 @@ class PageTransport:
             raise Fault(fault.code, fault.category, http_status=fault.http_status, unsent=True,
                         detail=fault.detail) from None
 
-        # Bind a captured query to the exact values selected on this page, not only its date.
-        selected_match = dict(request.get("match_request_body") or {})
-        for body_key, label in (request.get("match_selected_models") or {}).items():
-            fields = [f for f in request.get("fields", []) if f.get("kind") == "select" and f.get("label") == label]
-            if len(fields) != 1:
-                raise Fault("selected_model_field_invalid", "local", unsent=True)
-            locator = await ui._field(frame, fields[0])
-            model, text = json.loads(await locator.evaluate(ui._SELECT_STATE_JS))
-            if model is None or not isinstance(model, (str, int, float)) or isinstance(model, bool) or not text:
-                raise Fault("selected_model_missing", "local", unsent=True)
-            selected_match[body_key] = model
-
         def from_report(response) -> bool:
             req = response.request
             path = urlsplit(req.url).path
             return (req.frame == frame and req.resource_type in ("xhr", "fetch")
                     and path not in platform.NATIVE_BACKGROUND_PATHS
-                    and (not request.get("path") or path == request["path"])
-                    and _matches_request_body(req, selected_match))
+                    and (not request.get("path") or path == request["path"]))
 
         try:
             async with _Expect(self.page, "response", from_report, timeout=self.timeout * 1000) as captured:

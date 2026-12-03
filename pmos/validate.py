@@ -124,16 +124,6 @@ def evaluate(spec_response: dict, response: Response) -> Outcome:
     if response.media_type == "text/html":
         # Usually the login page or a gateway error page, never an export.
         raise Fault("unexpected_html", "unknown", http_status=response.status)
-    if kind == "jibei_page":
-        from .adapters.jibei import decode_page
-        try:
-            if spec_response["family"] not in ("publication", "members"):
-                raise ValueError("not_a_standard_menu_page")
-            parsed = decode_page(response.body, spec_response["family"], spec_response["page"],
-                                 spec_response["page_size"], http_status=response.status)
-        except (KeyError, TypeError, ValueError, AttributeError):
-            raise Fault("jibei_page_binding_changed", "site_data", http_status=response.status) from None
-        return Outcome("empty" if parsed.empty else "saved", ".json", "0", parsed.pagination)
     body = _json(response)
     if kind == "finereport_daily":
         # Not the platform's envelope: {currentPage, totalPage, htmlTag}, no status code.
@@ -170,9 +160,7 @@ def evaluate(spec_response: dict, response: Response) -> Outcome:
         raise Fault("json_instead_of_file", "unknown", http_status=response.status, business_status=status)
     try:
         if kind in ("xlsx", "xls", "excel"):
-            # ``any_media_type``: a page whose export is labelled with another type
-            # (Shanxi node prices, 2026-11-01); the workbook checks below still decide.
-            if response.media_type not in EXCEL_TYPES and not spec_response.get("any_media_type"):
+            if response.media_type not in EXCEL_TYPES:
                 raise Fault("file_type_changed", "unknown", http_status=response.status)
             if response.body.startswith(b"PK") and kind in ("xlsx", "excel"):
                 return Outcome("saved", ".xlsx", detail=check_xlsx(response.body))

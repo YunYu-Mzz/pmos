@@ -19,8 +19,7 @@ from .reporting import STALLED_MINUTES
 REMIND_SECONDS = 6 * 3600
 HUNG_SECONDS = 300
 # Phases in which no new answer is expected.
-QUIET = ("complete", "quiet_window", "caught_up", "waiting_publication", "publication_watching_v2",
-         "paused", "stopped_all", "idle")
+QUIET = ("complete", "quiet_window", "caught_up", "waiting_publication", "paused", "stopped_all", "idle")
 
 
 def _state(instance: Path, name: str):
@@ -42,25 +41,10 @@ def last_answer(instance: Path) -> float | None:
 
 def conditions(instance: Path, unit_state: str, now: float) -> dict[str, str]:
     """code -> what the mail says. Stopped on purpose (stop-all, pause) is no condition."""
+    found = {}
     control = _state(instance, "control") or {}
     status = _state(instance, "status") or {}
     block = _state(instance, "block")
-    holds = _state(instance, "dataset_holds") or {}
-    options = _state(instance, "new_options") or {}
-    answered = last_answer(instance) if watches_progress(control, block, unit_state) else None
-    return conditions_from_snapshot(control, status, block, holds, options, answered, unit_state, now)
-
-
-def watches_progress(control: dict, block: dict | None, unit_state: str) -> bool:
-    """A deliberate pause or a block needs no progress measurement from the ledger."""
-    return unit_state == "active" and not block and not control.get("stop_all") and not control.get("paused")
-
-
-def conditions_from_snapshot(control: dict, status: dict, block: dict | None, dataset_holds: dict,
-                             new_options: dict, last_answer: float | None, unit_state: str,
-                             now: float) -> dict[str, str]:
-    """Pure alert rules, shared by the monitor and the fleet probe's projected snapshot."""
-    found = {}
     phase = status.get("phase")
     if unit_state != "active" and not control.get("stop_all"):
         found["worker_down"] = f"采集服务不在运行（{unit_state or '未知'}），也不是人为 stop-all。"
@@ -68,21 +52,22 @@ def conditions_from_snapshot(control: dict, status: dict, block: dict | None, da
         found["blocked"] = f"全省已封锁：{block.get('reason')}（{block.get('at')}），保活{'继续' if block.get('keepalive_allowed') else '也停了'}。"
     if phase == "disk_paused":
         found["disk_paused"] = "磁盘空间不足，采集已暂停（保活继续）。"
-    for name, hold in dataset_holds.items():
+    for name, hold in (_state(instance, "dataset_holds") or {}).items():
         if not hold.get("until"):
             found["held:" + name] = f"报表 {name} 已暂停，要人工放开：{hold.get('reason')}（{hold.get('at')}）。"
-    for name, item in new_options.items():
+    for name, item in (_state(instance, "new_options") or {}).items():
         found["new_options:" + name] = (f"报表 {name} 的字典出现 {item.get('count')} 个新选项（{item.get('period')}）："
                                         f"{'、'.join(item.get('new') or [])}。没有自动采，要人决定补哪些日子。")
-    if watches_progress(control, block, unit_state):
+    if unit_state == "active" and not block and not control.get("stop_all") and not control.get("paused"):
         try:
             age = now - datetime.fromisoformat(status["updated_at"]).timestamp()
         except (KeyError, TypeError, ValueError):
             age = None
         if age is not None and age > HUNG_SECONDS:
             found["worker_hung"] = f"采集进程在，但 {round(age / 60)} 分钟没有更新状态。"
-        if phase not in QUIET and last_answer is not None and now - last_answer >= STALLED_MINUTES * 60:
-            found["stalled"] = f"已 {round((now - last_answer) / 60)} 分钟没有拿到答复（状态 {phase}）。"
+        answered = last_answer(instance)
+        if phase not in QUIET and answered is not None and now - answered >= STALLED_MINUTES * 60:
+            found["stalled"] = f"已 {round((now - answered) / 60)} 分钟没有拿到答复（状态 {phase}）。"
     return found
 
 

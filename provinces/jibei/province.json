@@ -1,8 +1,0 @@
-{
-  "id": "jibei",
-  "name": "冀北",
-  "origin": "https://pmos.jibei.sgcc.com.cn",
-  "browser": {"request_gate": true},
-  "policy": {"response_interval_seconds": 5},
-  "release": {"mode": "offline_only"}
-}

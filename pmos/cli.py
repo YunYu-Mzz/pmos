@@ -23,22 +23,6 @@ def _print(value) -> None:
     print(json.dumps(value, ensure_ascii=False, indent=2, default=str))
 
 
-def _budget_arg(value: str) -> int | None:
-    """Parse the explicit handoff budget mode used by offline cutover plans.
-
-    The accepted non-numeric spellings all explicitly say unlimited. Omitting
-    the option still fails argparse's required check, and zero/negative
-    numbers are rejected by ``Ledger.grant_handoff``.
-    """
-    if value.strip().lower() in {"unlimited", "none", "无限"}:
-        return None
-    try:
-        return int(value)
-    except ValueError:
-        raise argparse.ArgumentTypeError("budget must be a positive integer or 'unlimited'") from None
-
-
-
 def cmd_provinces(_args) -> None:
     rows = []
     for pid in province_ids():
@@ -79,11 +63,6 @@ def cmd_status(province: Province, args) -> None:
     _print({"province": province.id, "release": "offline_only", **ledger_snapshot(province.instance() / "ledger.sqlite3")})
 
 
-def cmd_health(province: Province, args) -> None:
-    from .health import health
-    _print(health(province.instance(), province.id, args.unit_state))
-
-
 def cmd_control(province: Province, args) -> None:
     state = StateStore(province.instance() / "state")
     changes = {"start": {"collect": True, "paused": False}, "stop": {"collect": False},
@@ -97,10 +76,6 @@ def cmd_ack(province: Province, args) -> None:
         raise ValueError("approval_required")
     state = StateStore(province.instance() / "state")
     cleared = state.clear_block(args.reason)
-    if args.reason == "page_operations_failing":
-        # Its failures were acted on by this block; left in state they join the next single failure into
-        # three at once (Anhui r24 2026-11-01 23:16: one failure blocked the province again).
-        state.write("page_operation_failures", [])
     state.event("block_acknowledged", reason=args.reason, approval=args.approval)
     _print({"cleared": cleared})
 
@@ -488,26 +463,6 @@ def cmd_release_denied(province: Province, args) -> None:
     _print({"province": province.id, "released": len(reopened), "datasets": sorted({r[1] for r in reopened})})
 
 
-def cmd_release_auth_expired(province: Province, args) -> None:
-    """Offline, user-approved: attempts answered "login expired" (401) carried no data; their items are pending again."""
-    ids = []
-    for part in args.attempts.split(","):
-        low, _, high = part.partition("-")
-        ids += list(range(int(low), int(high or low) + 1))
-    if not ids or len(ids) > 1000:
-        raise ValueError("attempt_range_invalid")
-    ledger = Ledger(province.instance() / "ledger.sqlite3")
-    try:
-        if ledger.unsettled():
-            raise ValueError("unsettled_attempt")
-        reopened = ledger.release_auth_expired(ids, args.approval)
-    finally:
-        ledger.close()
-    StateStore(province.instance() / "state").event("auth_expired_released", attempts=f"{ids[0]}-{ids[-1]}",
-                                                    count=len(reopened), approval=args.approval)
-    _print({"province": province.id, "released": len(reopened), "datasets": sorted({r[1] for r in reopened})})
-
-
 def cmd_release_early(province: Province, args) -> None:
     """Offline, user-approved: an answer saved before its day was published waits for its day again."""
     ledger = Ledger(province.instance() / "ledger.sqlite3")
@@ -550,34 +505,6 @@ def cmd_release_sample(province: Province, args) -> None:
     _print({"province": province.id, "released": attempt, "dataset": dataset, "period": period, "scope": scope})
 
 
-def cmd_reopen_task(province: Province, args) -> None:
-    """User-approved: an item that failed for meeting a consumed identity, once that identity has been released."""
-    ledger = Ledger(province.instance() / "ledger.sqlite3")
-    try:
-        if ledger.unsettled():
-            raise ValueError("unsettled_attempt")
-        ledger.reopen_refused(args.dataset, args.period, args.scope, args.approval)
-    finally:
-        ledger.close()
-    StateStore(province.instance() / "state").event("refused_task_reopened", dataset=args.dataset, period=args.period,
-                                                    scope=args.scope, approval=args.approval)
-    _print({"province": province.id, "reopened": args.dataset, "period": args.period, "scope": args.scope})
-
-
-def cmd_release_stage_failure(province: Province, args) -> None:
-    """User-approved: one item of a report whose stage answered something else; it may be asked once more."""
-    ledger = Ledger(province.instance() / "ledger.sqlite3")
-    try:
-        if ledger.unsettled():
-            raise ValueError("unsettled_attempt")
-        attempt, dataset, period, scope = ledger.release_stage_failure(args.attempt, args.approval)
-    finally:
-        ledger.close()
-    StateStore(province.instance() / "state").event("stage_failure_released", attempt=attempt, dataset=dataset,
-                                                    period=period, scope=scope, approval=args.approval)
-    _print({"province": province.id, "released": attempt, "dataset": dataset, "period": period, "scope": scope})
-
-
 def cmd_release_discovery(province: Province, args) -> None:
     """After review: a report whose dropdown discovery was held reads its options again (next day's roll-forward)."""
     if not args.approval.strip():
@@ -611,18 +538,6 @@ def cmd_review_unsent(province: Province, args) -> None:
                                                     count=len(reopened), approval=args.approval)
     _print({"province": province.id, "not_sent": [r[0] for r in reopened],
             "tasks": [{"dataset": r[1], "period": r[2], "scope": r[3]} for r in reopened]})
-
-
-def cmd_reopen_refused_bootstrap(province: Province, args) -> None:
-    """Offline, user-approved: an item isolated when the spacing refused its bootstrap; nothing was sent."""
-    ledger = Ledger(province.instance() / "ledger.sqlite3")
-    try:
-        ledger.reopen_refused_bootstrap(args.dataset, args.period, args.scope, args.approval)
-    finally:
-        ledger.close()
-    StateStore(province.instance() / "state").event("refused_bootstrap_reopened", dataset=args.dataset, period=args.period,
-                                                    scope=args.scope, approval=args.approval)
-    _print({"province": province.id, "reopened": {"dataset": args.dataset, "period": args.period, "scope": args.scope}})
 
 
 def cmd_prioritize(province: Province, args) -> None:
@@ -850,25 +765,12 @@ def main(argv: list[str] | None = None) -> int:
     for pid in province_ids():
         p = sub.add_parser(pid, help=f"{pid} commands")
         commands = p.add_subparsers(dest="command", required=True)
-        if pid == "jibei":
-            commands.add_parser("check", help="show the retained Jibei menu inventory")
-            commands.add_parser("datasets", help="list the retained Jibei menus and historical qualifications")
-            j = commands.add_parser("review-work", help="review a frozen JSON work export against retained originals")
-            j.add_argument("snapshot", type=Path)
-            j.add_argument("--sha256", required=True)
-            j.add_argument("--original-root", type=Path, required=True)
-            j.add_argument("--account-alias", required=True)
-            j.add_argument("--records", action="store_true", help="include per-row identity digests and holds")
-            continue
         commands.add_parser("check", help="validate province.json and every dataset spec")
         d = commands.add_parser("datasets", help="list dataset specs")
         d.add_argument("--status")
         d.add_argument("--scopes", action="store_true", help="list scope keys and values")
         st_parser = commands.add_parser("status", help="instance status (no browser, no requests)")
         st_parser.add_argument("--mail", action="store_true", help="the metrics a status mail needs, as JSON")
-        h = commands.add_parser("health", help="read-only fleet health (no archive scan)")
-        h.add_argument("--unit-state", choices=("active", "inactive", "failed", "activating", "deactivating",
-                                                 "reloading", "maintenance", "refreshing", "unknown"))
         for name in ("start", "stop", "pause", "resume"):
             commands.add_parser(name, help=f"{name} collection (read by the running worker)")
         a = commands.add_parser("ack", help="clear a reviewed block, e.g. after re-login")
@@ -895,16 +797,13 @@ def main(argv: list[str] | None = None) -> int:
         eb = commands.add_parser("extend-budget", help="offline: add a user-approved request budget to the handoff")
         eb.add_argument("--add", required=True, type=int)
         eb.add_argument("--approval", required=True, help="the user's approval, verbatim")
-        ub = commands.add_parser("unlimit-budget", help="offline: record a user-approved phase without a cumulative request cap")
-        ub.add_argument("--phase", required=True, help="stable identifier for this approved phase")
-        ub.add_argument("--approval", required=True, help="the user's approval, verbatim")
         cp = commands.add_parser("cutover-plan", help="offline: which datasets move from a frozen legacy snapshot")
         cp.add_argument("--snapshot", required=True, type=lambda v: __import__("pathlib").Path(v))
         cp.add_argument("--report", type=lambda v: __import__("pathlib").Path(v), help="write the full plan here")
         ca = commands.add_parser("cutover-apply", help="offline: build a NEW instance ledger with tombstones and the handoff")
         ca.add_argument("--snapshot", required=True, type=lambda v: __import__("pathlib").Path(v))
         ca.add_argument("--plan", required=True, type=lambda v: __import__("pathlib").Path(v))
-        ca.add_argument("--budget", required=True, type=_budget_arg)
+        ca.add_argument("--budget", required=True, type=int)
         ca.add_argument("--approval", required=True, help="the user's approval, verbatim")
         ca.add_argument("--owner-evidence", required=True, help="how the legacy owner was proven stopped")
         ca.add_argument("--code-sha", required=True)
@@ -948,10 +847,6 @@ def main(argv: list[str] | None = None) -> int:
         rd.add_argument("attempts", help="attempt ids, e.g. 622-637 or 622,623")
         rd.add_argument("--defer", action="store_true", help="not yet published: the items wait for the next day")
         rd.add_argument("--approval", required=True, help="the user's approval, verbatim")
-        ra = commands.add_parser("release-auth-expired",
-                                 help="offline: user-approved, attempts answered 'login expired' (401) back to pending")
-        ra.add_argument("attempts", help="attempt ids, e.g. 17579 or 17579,17580")
-        ra.add_argument("--approval", required=True, help="the user's approval, verbatim")
         re_ = commands.add_parser("release-early",
                                   help="offline: user-approved, an answer saved before its day was published waits again")
         re_.add_argument("attempt", type=int)
@@ -959,12 +854,6 @@ def main(argv: list[str] | None = None) -> int:
         pr = commands.add_parser("prioritize", help="these datasets are collected first (read by the running worker)")
         pr.add_argument("datasets", nargs="?", help="comma-separated dataset ids in order, each optionally :N items")
         pr.add_argument("--clear", action="store_true", help="back to the handoff order")
-        rb = commands.add_parser("reopen-refused-bootstrap",
-                                 help="an item isolated when the spacing refused its bootstrap goes back to pending")
-        rb.add_argument("dataset")
-        rb.add_argument("period")
-        rb.add_argument("scope")
-        rb.add_argument("--approval", required=True, help="the user's approval, verbatim")
         ru = commands.add_parser("review-unsent",
                                  help="offline: user-approved, reviewed page-menu failures (or one stopped mid-navigation) consume nothing")
         ru.add_argument("attempts", help="attempt ids, e.g. 3-16 or 3,4,17")
@@ -975,14 +864,6 @@ def main(argv: list[str] | None = None) -> int:
         rs = commands.add_parser("release-sample", help="a sample refused for more pages than could be read then may be asked once more")
         rs.add_argument("attempt", type=int)
         rs.add_argument("--approval", required=True, help="the user's approval, verbatim")
-        rt = commands.add_parser("reopen-task", help="an item that failed for meeting a consumed identity, once that identity was released")
-        rt.add_argument("dataset")
-        rt.add_argument("period")
-        rt.add_argument("--scope", default="", help="the item's scope key, if it has one")
-        rt.add_argument("--approval", required=True, help="the user's approval, verbatim")
-        rsf = commands.add_parser("release-stage-failure", help="one item of a report whose stage answered something else may be asked once more")
-        rsf.add_argument("attempt", type=int)
-        rsf.add_argument("--approval", required=True, help="the user's approval, verbatim")
         rdisc = commands.add_parser("release-discovery", help="after review: a held dropdown discovery runs again")
         rdisc.add_argument("dataset", nargs="?")
         rdisc.add_argument("--all", action="store_true", help="every held discovery")
@@ -1020,22 +901,7 @@ def main(argv: list[str] | None = None) -> int:
         e.add_argument("--force-reason")
     args = parser.parse_args(argv)
     try:
-        if args.target == "jibei":
-            from .migration.jibei import INVENTORY, summary
-            if args.command in ("check", "datasets"):
-                inventory = json.loads(INVENTORY.read_bytes())
-                specs = Province.load("jibei").datasets()
-                _print({**summary(inventory), "candidate_first_pages": len(specs),
-                        "enabled": sum(s.status == "enabled" for s in specs.values())}
-                       if args.command == "check" else
-                       [{**s, "candidate_first_page": s["id"] in specs} for s in inventory["entries"]])
-            else:
-                from .migration.jibei_review import review
-                result = review(args.snapshot, args.sha256, args.original_root, args.account_alias)
-                if not args.records:
-                    result.pop("records")
-                _print(result)
-        elif args.target == "offline-demo":
+        if args.target == "offline-demo":
             from .offline import demo
             ids = ["liaoning", "anhui", "shanxi"] if args.province == "all" else [args.province]
             _print([asyncio.run(demo(pid)) for pid in ids])
@@ -1073,9 +939,9 @@ def main(argv: list[str] | None = None) -> int:
                     stream.write(canonical(report) + b"\n")
             _print({k: report[k] for k in report if k not in {"source_views", "source_refs"}})
         elif args.target == "new-province" or getattr(args, "command", None) not in (
-                None, "check", "datasets", "status", "health", "accept", "stop-all", "cutover-plan", "cutover-apply",
-                "extend-budget", "unlimit-budget", "review-attempt", "ack", "release-hold", "extend-scope", "backfill", "pause", "resume", "skip-lapse",
-                "import-legacy-manifest", "release-denied", "release-early", "release-interrupted", "release-sample", "reopen-task", "release-stage-failure", "release-discovery", "review-unsent", "prioritize", "probe-blank", "probe-report", "read-dictionary", "try-report", "collect-one", "probe-api-blank", "probe-export-blank", "release-auth-expired", "reopen-refused-bootstrap"):
+                None, "check", "datasets", "status", "accept", "stop-all", "cutover-plan", "cutover-apply",
+                "extend-budget", "review-attempt", "ack", "release-hold", "extend-scope", "backfill", "pause", "resume", "skip-lapse",
+                "import-legacy-manifest", "release-denied", "release-early", "release-interrupted", "release-sample", "release-discovery", "review-unsent", "prioritize", "probe-blank", "probe-report", "read-dictionary", "try-report", "collect-one", "probe-api-blank", "probe-export-blank"):
             # This release cannot attach outside acceptance, queue a sample or
             # enable a dataset; clearing a block or a hold needs the user's
             # approval text. pause/resume only toggle collection of a running
@@ -1087,7 +953,7 @@ def main(argv: list[str] | None = None) -> int:
             _print({"created": str(adapt.scaffold(args.id, args.name, args.origin))})
         else:
             province = Province.load(args.target)
-            handlers = {"check": cmd_check, "datasets": cmd_datasets, "status": cmd_status, "health": cmd_health,
+            handlers = {"check": cmd_check, "datasets": cmd_datasets, "status": cmd_status,
                         "start": cmd_control, "stop": cmd_control, "pause": cmd_control, "resume": cmd_control,
                         "ack": cmd_ack, "settle-unknown": cmd_settle, "review-attempt": cmd_review_attempt,
                         "release-hold": cmd_release_hold, "skip-lapse": cmd_skip_lapse,
@@ -1113,24 +979,16 @@ def main(argv: list[str] | None = None) -> int:
                 cmd_try_report(province, args)
             elif args.command == "release-denied":
                 cmd_release_denied(province, args)
-            elif args.command == "release-auth-expired":
-                cmd_release_auth_expired(province, args)
             elif args.command == "release-early":
                 cmd_release_early(province, args)
             elif args.command == "release-discovery":
                 cmd_release_discovery(province, args)
             elif args.command == "release-sample":
                 cmd_release_sample(province, args)
-            elif args.command == "reopen-task":
-                cmd_reopen_task(province, args)
-            elif args.command == "release-stage-failure":
-                cmd_release_stage_failure(province, args)
             elif args.command == "release-interrupted":
                 cmd_release_interrupted(province, args)
             elif args.command == "review-unsent":
                 cmd_review_unsent(province, args)
-            elif args.command == "reopen-refused-bootstrap":
-                cmd_reopen_refused_bootstrap(province, args)
             elif args.command == "prioritize":
                 cmd_prioritize(province, args)
             elif args.command == "extend-scope":
@@ -1143,12 +1001,6 @@ def main(argv: list[str] | None = None) -> int:
                 ledger = Ledger(province.instance() / "ledger.sqlite3")
                 try:
                     _print({"province": province.id, **ledger.extend_handoff(args.add, args.approval)})
-                finally:
-                    ledger.close()
-            elif args.command == "unlimit-budget":
-                ledger = Ledger(province.instance() / "ledger.sqlite3")
-                try:
-                    _print({"province": province.id, **ledger.unlimit_handoff(args.phase, args.approval)})
                 finally:
                     ledger.close()
             elif args.command == "capture":

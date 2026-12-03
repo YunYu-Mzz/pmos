@@ -68,9 +68,6 @@ class Province:
 
     def datasets(self) -> dict[str, DatasetSpec]:
         specs = load_all(self.datasets_dir) if self.datasets_dir.exists() else {}
-        if self.id == "jibei" and (self.directory / "inventory.json").is_file():
-            from .migration.jibei import first_page_specs
-            specs.update(first_page_specs(self.directory / "inventory.json"))
         # Options a running worker discovered on the page since its spec was written (engine state).
         for name, scopes in (getattr(self, "extra_scopes", None) or {}).items():
             if name in specs and specs[name].scopes:
