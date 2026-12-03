@@ -23,22 +23,6 @@ def _print(value) -> None:
     print(json.dumps(value, ensure_ascii=False, indent=2, default=str))
 
 
-def _budget_arg(value: str) -> int | None:
-    """Parse the explicit handoff budget mode used by offline cutover plans.
-
-    The accepted non-numeric spellings all explicitly say unlimited. Omitting
-    the option still fails argparse's required check, and zero/negative
-    numbers are rejected by ``Ledger.grant_handoff``.
-    """
-    if value.strip().lower() in {"unlimited", "none", "无限"}:
-        return None
-    try:
-        return int(value)
-    except ValueError:
-        raise argparse.ArgumentTypeError("budget must be a positive integer or 'unlimited'") from None
-
-
-
 def cmd_provinces(_args) -> None:
     rows = []
     for pid in province_ids():
@@ -77,11 +61,6 @@ def cmd_status(province: Province, args) -> None:
         _print({"province": province.id, **status_metrics(province.instance())})
         return
     _print({"province": province.id, "release": "offline_only", **ledger_snapshot(province.instance() / "ledger.sqlite3")})
-
-
-def cmd_health(province: Province, args) -> None:
-    from .health import health
-    _print(health(province.instance(), province.id, args.unit_state))
 
 
 def cmd_control(province: Province, args) -> None:
@@ -866,9 +845,6 @@ def main(argv: list[str] | None = None) -> int:
         d.add_argument("--scopes", action="store_true", help="list scope keys and values")
         st_parser = commands.add_parser("status", help="instance status (no browser, no requests)")
         st_parser.add_argument("--mail", action="store_true", help="the metrics a status mail needs, as JSON")
-        h = commands.add_parser("health", help="read-only fleet health (no archive scan)")
-        h.add_argument("--unit-state", choices=("active", "inactive", "failed", "activating", "deactivating",
-                                                 "reloading", "maintenance", "refreshing", "unknown"))
         for name in ("start", "stop", "pause", "resume"):
             commands.add_parser(name, help=f"{name} collection (read by the running worker)")
         a = commands.add_parser("ack", help="clear a reviewed block, e.g. after re-login")
@@ -895,16 +871,13 @@ def main(argv: list[str] | None = None) -> int:
         eb = commands.add_parser("extend-budget", help="offline: add a user-approved request budget to the handoff")
         eb.add_argument("--add", required=True, type=int)
         eb.add_argument("--approval", required=True, help="the user's approval, verbatim")
-        ub = commands.add_parser("unlimit-budget", help="offline: record a user-approved phase without a cumulative request cap")
-        ub.add_argument("--phase", required=True, help="stable identifier for this approved phase")
-        ub.add_argument("--approval", required=True, help="the user's approval, verbatim")
         cp = commands.add_parser("cutover-plan", help="offline: which datasets move from a frozen legacy snapshot")
         cp.add_argument("--snapshot", required=True, type=lambda v: __import__("pathlib").Path(v))
         cp.add_argument("--report", type=lambda v: __import__("pathlib").Path(v), help="write the full plan here")
         ca = commands.add_parser("cutover-apply", help="offline: build a NEW instance ledger with tombstones and the handoff")
         ca.add_argument("--snapshot", required=True, type=lambda v: __import__("pathlib").Path(v))
         ca.add_argument("--plan", required=True, type=lambda v: __import__("pathlib").Path(v))
-        ca.add_argument("--budget", required=True, type=_budget_arg)
+        ca.add_argument("--budget", required=True, type=int)
         ca.add_argument("--approval", required=True, help="the user's approval, verbatim")
         ca.add_argument("--owner-evidence", required=True, help="how the legacy owner was proven stopped")
         ca.add_argument("--code-sha", required=True)
@@ -1073,8 +1046,8 @@ def main(argv: list[str] | None = None) -> int:
                     stream.write(canonical(report) + b"\n")
             _print({k: report[k] for k in report if k not in {"source_views", "source_refs"}})
         elif args.target == "new-province" or getattr(args, "command", None) not in (
-                None, "check", "datasets", "status", "health", "accept", "stop-all", "cutover-plan", "cutover-apply",
-                "extend-budget", "unlimit-budget", "review-attempt", "ack", "release-hold", "extend-scope", "backfill", "pause", "resume", "skip-lapse",
+                None, "check", "datasets", "status", "accept", "stop-all", "cutover-plan", "cutover-apply",
+                "extend-budget", "review-attempt", "ack", "release-hold", "extend-scope", "backfill", "pause", "resume", "skip-lapse",
                 "import-legacy-manifest", "release-denied", "release-early", "release-interrupted", "release-sample", "reopen-task", "release-stage-failure", "release-discovery", "review-unsent", "prioritize", "probe-blank", "probe-report", "read-dictionary", "try-report", "collect-one", "probe-api-blank", "probe-export-blank", "release-auth-expired", "reopen-refused-bootstrap"):
             # This release cannot attach outside acceptance, queue a sample or
             # enable a dataset; clearing a block or a hold needs the user's
@@ -1087,7 +1060,7 @@ def main(argv: list[str] | None = None) -> int:
             _print({"created": str(adapt.scaffold(args.id, args.name, args.origin))})
         else:
             province = Province.load(args.target)
-            handlers = {"check": cmd_check, "datasets": cmd_datasets, "status": cmd_status, "health": cmd_health,
+            handlers = {"check": cmd_check, "datasets": cmd_datasets, "status": cmd_status,
                         "start": cmd_control, "stop": cmd_control, "pause": cmd_control, "resume": cmd_control,
                         "ack": cmd_ack, "settle-unknown": cmd_settle, "review-attempt": cmd_review_attempt,
                         "release-hold": cmd_release_hold, "skip-lapse": cmd_skip_lapse,
@@ -1143,12 +1116,6 @@ def main(argv: list[str] | None = None) -> int:
                 ledger = Ledger(province.instance() / "ledger.sqlite3")
                 try:
                     _print({"province": province.id, **ledger.extend_handoff(args.add, args.approval)})
-                finally:
-                    ledger.close()
-            elif args.command == "unlimit-budget":
-                ledger = Ledger(province.instance() / "ledger.sqlite3")
-                try:
-                    _print({"province": province.id, **ledger.unlimit_handoff(args.phase, args.approval)})
                 finally:
                     ledger.close()
             elif args.command == "capture":

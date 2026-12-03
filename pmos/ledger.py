@@ -82,10 +82,6 @@ CREATE TABLE IF NOT EXISTS file_tombstones(
 CREATE TABLE IF NOT EXISTS handoff_extensions(
   id INTEGER PRIMARY KEY AUTOINCREMENT,added_budget INTEGER NOT NULL,approval TEXT NOT NULL,
   receipt_sha256 TEXT NOT NULL,granted_at REAL NOT NULL);
-CREATE TABLE IF NOT EXISTS handoff_budget_policies(
-  id INTEGER PRIMARY KEY AUTOINCREMENT,mode TEXT NOT NULL CHECK(mode='unlimited'),
-  phase TEXT NOT NULL,approval TEXT NOT NULL,receipt_sha256 TEXT NOT NULL,granted_at REAL NOT NULL,
-  UNIQUE(receipt_sha256,phase));
 CREATE TABLE IF NOT EXISTS owner_handoff(
   singleton INTEGER PRIMARY KEY CHECK(singleton=1),receipt_json TEXT NOT NULL,
   receipt_sha256 TEXT NOT NULL,granted_at REAL NOT NULL);
@@ -543,7 +539,7 @@ class Ledger:
             raise ValueError("handoff_receipt_fields_invalid")
         reject_secrets(receipt)
         budget = receipt["request_budget"]
-        if budget is not None and (type(budget) is not int or not 1 <= budget <= 1000):
+        if type(budget) is not int or not 1 <= budget <= 1000:
             raise ValueError("handoff_request_budget_invalid")
         if not isinstance(receipt["scope"], list) or not receipt["scope"] or \
                 not all(isinstance(d, str) and d for d in receipt["scope"]) or len(set(receipt["scope"])) != len(receipt["scope"]):
@@ -585,56 +581,18 @@ class Ledger:
         handoff = self.handoff()
         if self.has_legacy_shadow() and handoff is None:
             return "legacy_shadow_requires_owner_handoff"
-        budget = self.request_budget()
-        if handoff is not None and budget is not None and self.attempts_since_handoff() >= budget:
+        if handoff is not None and self.attempts_since_handoff() >= self.request_budget():
             return "handoff_request_budget_exhausted"
         return None
 
-    def request_budget(self) -> int | None:
-        """The handoff's budget plus extensions, or ``None`` for reviewed unlimited mode."""
-        handoff = self.db.execute("SELECT receipt_json,receipt_sha256 FROM owner_handoff").fetchone()
+    def request_budget(self) -> int:
+        """The handoff's budget plus every approved extension."""
+        handoff = self.db.execute("SELECT receipt_json FROM owner_handoff").fetchone()
         if handoff is None:
             return 0
         import json
-        if self.db.execute("SELECT 1 FROM handoff_budget_policies WHERE receipt_sha256=? AND mode='unlimited'",
-                           (handoff["receipt_sha256"],)).fetchone():
-            return None
-        budget = json.loads(handoff["receipt_json"])["request_budget"]
-        if budget is None:
-            return None
         added = self.db.execute("SELECT COALESCE(SUM(added_budget), 0) FROM handoff_extensions").fetchone()[0]
-        return budget + added
-
-    def unlimit_handoff(self, phase: str, approval: str) -> dict:
-        """Append a reviewed unlimited phase to this ledger without rewriting its history.
-
-        This removes only the cumulative request-count stop. Request identities,
-        owner scope, pacing, authentication and operator stops are unchanged.
-        """
-        if not isinstance(phase, str) or not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9_.-]{0,127}", phase):
-            raise ValueError("handoff_budget_phase_invalid")
-        if not isinstance(approval, str) or not approval.strip():
-            raise ValueError("handoff_budget_approval_required")
-        self.db.execute("BEGIN IMMEDIATE")
-        try:
-            row = self.db.execute("SELECT receipt_sha256 FROM owner_handoff").fetchone()
-            if row is None:
-                raise ValueError("handoff_budget_requires_a_handoff")
-            prior = self.db.execute("SELECT * FROM handoff_budget_policies WHERE receipt_sha256=? AND phase=?",
-                                    (row["receipt_sha256"], phase)).fetchone()
-            if prior is not None and (prior["approval"] != approval or prior["mode"] != "unlimited"):
-                raise ValueError("handoff_budget_phase_already_granted")
-            if prior is None:
-                self.db.execute("INSERT INTO handoff_budget_policies(mode,phase,approval,receipt_sha256,granted_at)"
-                                " VALUES('unlimited',?,?,?,?)", (phase, approval, row["receipt_sha256"], self.clock()))
-            self.db.execute("COMMIT")
-        except BaseException:
-            self.db.execute("ROLLBACK")
-            raise
-        return {"request_budget": self.request_budget(), "used": self.attempts_since_handoff(),
-                "phase": phase, "mode": "unlimited", "receipt_sha256": row["receipt_sha256"],
-                "already_recorded": prior is not None}
-
+        return json.loads(handoff["receipt_json"])["request_budget"] + added
 
     def extend_handoff(self, added_budget: int, approval: str) -> dict:
         """Record a user-approved budget extension; the receipt itself never changes."""
@@ -647,8 +605,6 @@ class Ledger:
             row = self.db.execute("SELECT receipt_sha256 FROM owner_handoff").fetchone()
             if row is None:
                 raise ValueError("handoff_extension_requires_a_handoff")
-            if self.request_budget() is None:
-                raise ValueError("handoff_unlimited_no_extension_needed")
             self.db.execute("INSERT INTO handoff_extensions(added_budget,approval,receipt_sha256,granted_at)"
                             " VALUES(?,?,?,?)", (added_budget, approval, row["receipt_sha256"], self.clock()))
             self.db.execute("COMMIT")
