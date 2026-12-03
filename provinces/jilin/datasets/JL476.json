@@ -1,0 +1,226 @@
+{
+  "id": "JL476",
+  "name": "省内关键输电断面可用容量（年）",
+  "status": "enabled",
+  "period": {
+    "kind": "snapshot"
+  },
+  "request": {
+    "transport": "component",
+    "method": "POST",
+    "frame": "/pxf-settlement-outnetpub/#/pxf-settlement-outnetpub/columnHomeLeftMenuNew",
+    "existing_frame_only": true,
+    "path": "/px-settlement-infpubquery/ipDisclosureApply/getData",
+    "component": "*",
+    "match": {
+      "__pmosJilinDataset": "JL476"
+    },
+    "call": "__pmosJilinQuery",
+    "args": [
+      "{date}",
+      1,
+      1000
+    ],
+    "prepare": [
+      {
+        "script": "jilin_bind_query",
+        "args": {
+          "dataset": "JL476",
+          "title": "省内关键输电断面可用容量（年）",
+          "component": "operationOrganizationQuery",
+          "route": null,
+          "periodKind": "snapshot",
+          "maxPageSize": 1000,
+          "dateLabels": [],
+          "dateInputCount": 1,
+          "pending": false
+        }
+      }
+    ],
+    "pagination": {
+      "page": "args.1",
+      "page_size": 1000,
+      "first_page": 1,
+      "records": "data.list",
+      "total": "data.total",
+      "max_pages": 10000
+    }
+  },
+  "response": {
+    "kind": "json"
+  },
+  "source": {
+    "schema": "jilin-dataset-source/1",
+    "batch": "JL2-B11",
+    "menu_path": [
+      "综合查询",
+      "供需与约束",
+      "约束信息",
+      "省内关键输电断面可用容量（年）"
+    ],
+    "alias_source_menu_path": null,
+    "menu_identity_sha256": "4c08e316e83ade8e8183dec36f95f1b1819c8c13ba77df8f2e1c2e2d5a44f05d",
+    "alias_of": null,
+    "possible_alias_of": [],
+    "originals": [
+      {
+        "sha256": "418206bd8e16c08c304f2cf32c94223ccc23cfc2f07846c4e4fd1d09fa2c271f",
+        "path": "/px-settlement-infpubquery/ipDisclosureApply/getData"
+      }
+    ],
+    "primary_sha256": "418206bd8e16c08c304f2cf32c94223ccc23cfc2f07846c4e4fd1d09fa2c271f",
+    "screenshots": [
+      {
+        "kind": "full",
+        "file": "evidence/comprehensive_20261120/frozen/images/e76a1cf2c6388abde28f0c06a82f47af3d5b5d075c4c65144e92ca8b28cbc6fb.png",
+        "sha256": "e76a1cf2c6388abde28f0c06a82f47af3d5b5d075c4c65144e92ca8b28cbc6fb",
+        "matches_sha256": true
+      },
+      {
+        "kind": "area",
+        "file": "evidence/comprehensive_20261120/frozen/images/705730587eb467a2f969ac30796fa8e510b3caf9a92ab9a30183e88d90b29061.png",
+        "sha256": "705730587eb467a2f969ac30796fa8e510b3caf9a92ab9a30183e88d90b29061",
+        "matches_sha256": true
+      }
+    ],
+    "snapshot": {
+      "file": "evidence/comprehensive_20261120/frozen/snapshots/fe923517be49e997348f53ec9b66603db049759ac291dbe9b707c7254c0edae4.json",
+      "sha256": "fe923517be49e997348f53ec9b66603db049759ac291dbe9b707c7254c0edae4",
+      "bytes": 8745,
+      "matches_sha256": true
+    },
+    "parser": "pmos.adapters.jilin.decode",
+    "decoder_contract": {
+      "kind": "json",
+      "shape": "publication_page",
+      "status_field": "status",
+      "success_statuses": [
+        0,
+        "0",
+        200,
+        "200"
+      ],
+      "required_row_fields": [
+        "guid",
+        "title",
+        "operateDate"
+      ],
+      "allow_null_empty_list": true,
+      "allow_zero_reported_pages": true,
+      "nonempty_schema_observed": true
+    },
+    "reused_parser": "shanxi.publication_list + jilin publication metadata",
+    "reuse_reason": "复用山西 PageHelper 容器；吉林附件字符串、页面已解密正文及 pages=0 单列证据，不把密文当正文。",
+    "period_start_basis": "requested_window_not_verified_earliest_nonempty",
+    "requested_window_start": "2026-01-01",
+    "earliest_nonempty_verified": false,
+    "scope_strategy": "native_no_filters_verified",
+    "options_from_native_component": true,
+    "real_option_values_in_git": false,
+    "all_options_verified": true,
+    "filter_coverage_sha256": "3f882b1c20230fc68e6b442467f9bd69b8419aef331e3b4e48d84f3fab784084",
+    "download_candidates_only": true,
+    "attachment_runtime_implemented": false,
+    "cost_estimate": {
+      "basis": "one_current_snapshot_not_historical_daily",
+      "sample_total_rows": 2,
+      "default_page_requests": 1,
+      "deduplicated_requests": 1,
+      "spacing_seconds": 0,
+      "spacing_days": 0.0,
+      "max_native_page_size_scenario_requests": 1,
+      "max_page_scenario_proven": true,
+      "attachment_references_updated_in_2026": 1,
+      "attachments_download_cost": "not_measured"
+    },
+    "ui_headers": [
+      "标题",
+      "更新时间",
+      ""
+    ],
+    "lifecycle": {
+      "official_attempt_id": null,
+      "sampled": false,
+      "verified": false,
+      "reason": "official_sample_gate_closed_offline_replay_is_not_an_attempt"
+    },
+    "pending": [
+      "official_attempt_gate_closed",
+      "earliest_nonempty_date_pending",
+      "native_attachment_download_endpoint_or_ui_detail_binding_pending",
+      "complete_cross_page_runtime_binding_pending",
+      "runtime_native_glue_online_verification_pending"
+    ],
+    "formal_cli_decoder_routing": "pending_common_owner_review_no_public_code_changed",
+    "runtime_reviewed": false,
+    "runtime_review_reason": "offline_specs_and_synthetic_glue_only_no_official_online_attempt"
+  },
+  "history": [
+    {
+      "at": "2026-11-20T16:17:22.306671+08:00",
+      "event": "candidate_from_saved_jl1_evidence",
+      "batch": "JL2-B11",
+      "original_count": 1,
+      "new_business_requests": 0,
+      "official_attempt_id": null,
+      "state_reason": "candidate_until_official_attempt_and_boundaries_pass"
+    },
+    {
+      "at": "2026-11-20T16:17:27.236651+08:00",
+      "event": "offline_original_replay",
+      "batch": "JL2-B11",
+      "official_attempt_id": null,
+      "website_requests": 0,
+      "receipt_sha256": "2cbbb36de51ef9b1c5747a531142f82c6e36823f27f22730d992f7eb7eae177e",
+      "decoded_originals": 1,
+      "rejected_originals": 0,
+      "raw_sha256": [
+        "418206bd8e16c08c304f2cf32c94223ccc23cfc2f07846c4e4fd1d09fa2c271f"
+      ],
+      "parsed_sha256": [
+        "e1ba8a308af8f35d8e82cc35d5c39976f7ea8eb313759075020c874f925a603c"
+      ],
+      "source_fields_preserved": true,
+      "matching_saved_tables": 1,
+      "mismatching_row_counts": 0,
+      "table_comparisons": [
+        {
+          "source_sha256": "418206bd8e16c08c304f2cf32c94223ccc23cfc2f07846c4e4fd1d09fa2c271f",
+          "snapshot_sha256": "fe923517be49e997348f53ec9b66603db049759ac291dbe9b707c7254c0edae4",
+          "source_rows": 2,
+          "visible_data_rows": 2,
+          "row_count_match": true,
+          "mapped_columns": 2,
+          "matching_rows": 2,
+          "first_row_match": true,
+          "last_row_match": true,
+          "all_mapped_values_match": true,
+          "unmapped_columns": 1,
+          "semantic_acceptance_complete": false
+        }
+      ],
+      "screenshots": [
+        {
+          "kind": "full",
+          "sha256": "e76a1cf2c6388abde28f0c06a82f47af3d5b5d075c4c65144e92ca8b28cbc6fb",
+          "hash_match": true
+        },
+        {
+          "kind": "area",
+          "sha256": "705730587eb467a2f969ac30796fa8e510b3caf9a92ab9a30183e88d90b29061",
+          "hash_match": true
+        }
+      ],
+      "unit_state": "original_ui_headers_retained_no_unit_inference",
+      "sum_state": "per_field_arithmetic_in_private_audit_not_semantic_total_acceptance",
+      "null_zero_state": "original_fields_and_missing_keys_preserved",
+      "boundaries": "offline_saved_evidence_only_online_pending",
+      "lifecycle_status": "candidate"
+    },
+    {
+      "at": "2026-11-22T23:43:22+08:00",
+      "event": "enabled",
+      "force_reason": "剩下的直接全部加进去跑"
+    }
+  ]
+}

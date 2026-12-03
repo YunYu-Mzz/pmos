@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<title>吉林合成 Vue 3 报表</title>
+<body>
+<div id="app">
+  <div id="date"><input placeholder="选择月份" value="2026-01"></div>
+  <div class="el-pagination">1</div>
+  <table><tbody><tr><td>合成行</td></tr></tbody></table>
+  <button>查询</button>
+</div>
+<script>
+const app = document.querySelector('#app');
+const input = app.querySelector('input');
+const options = {pageSize: 1, pageSizes: [1, 2]};
+const dates = {valueFormat: 'YYYYMM', modelValue: '202601'};
+const send = (page, day, size, stage) => fetch('/sample-data', {method:'POST',
+  headers: {'Content-Type': 'application/json'}, body: JSON.stringify({page, day, size, stage})}).catch(() => {});
+const onSizeChange = size => {
+  options.pageSize = size;
+  send(1, input.value, size, 'size');
+};
+const onDate = value => {
+  dates.modelValue = value;
+  input.value = value.slice(0, 4) + '-' + value.slice(4);
+  send(1, input.value, options.pageSize, 'date');
+};
+app.__vue_app__ = {};
+app._vnode = {children: [
+  {el: app.querySelector('.el-pagination'), props: {onSizeChange}, component: {
+    type:{name:'ElPagination'}, props: options, emit: (_, size) => onSizeChange(size)}},
+  {el: app.querySelector('#date'), props: {'onUpdate:modelValue': onDate}, component: {
+    type:{name:'ElDatePicker'}, props: dates, emit: (_, date) => onDate(date)}}
+]};
+window.fixtureQuery = (date, page, size) => send(page, date, size, 'query');
+send(1, input.value, options.pageSize, 'default');
+</script>
+</body>
+</html>

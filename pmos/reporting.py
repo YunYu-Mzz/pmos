@@ -12,15 +12,18 @@ import sqlite3
 
 def ledger_snapshot(path: Path) -> dict:
     if not path.exists():
-        return {"exists": False, "tasks": {}, "attempts": {}}
+        return {"exists": False, "tasks": {}, "attempts": {}, "retired": 0}
     with closing(sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True, timeout=0.1)) as db:
         db.execute("PRAGMA query_only=ON")
         tasks = db.execute("SELECT dataset,status,COUNT(*) FROM tasks GROUP BY dataset,status").fetchall()
         attempts = db.execute("SELECT outcome,COUNT(*) FROM attempts GROUP BY outcome").fetchall()
+        retired = (db.execute("SELECT COUNT(*) FROM retired_scope").fetchone()[0]
+                   if db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='retired_scope'").fetchone()
+                   else 0)
     result = {}
     for dataset, status, count in tasks:
         result.setdefault(dataset, {})[status] = count
-    return {"exists": True, "tasks": result, "attempts": dict(attempts)}
+    return {"exists": True, "tasks": result, "attempts": dict(attempts), "retired": retired}
 
 
 def read_batch(path: Path, *, after: int = 0, limit: int = 100) -> list[dict]:
@@ -147,6 +150,7 @@ def status_metrics(instance: Path, *, now: float | None = None) -> dict:
     return {"originals": count, "bytes": size, "last_hour_files_mtime": recent, "missing_originals": missing,
             "period_option_inventory":option_inventory,"scope_review_pending":scope_review_pending,
             "period_option_mode":status.get("period_option_mode"),
+            "retired": ledger.get("retired", 0),
             "requests_last_hour": last_hour, "tasks": tasks, "attempts": ledger["attempts"],
             "phase": status.get("phase"), "current_dataset": status.get("last_dataset"),
             "status_updated_at": status.get("updated_at"), "worker_pid": status.get("pid"),

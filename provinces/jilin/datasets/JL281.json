@@ -1,0 +1,309 @@
+{
+  "id": "JL281",
+  "name": "周前水电（含抽蓄）总出力预测",
+  "status": "enabled",
+  "period": {
+    "kind": "day",
+    "start": "2026-01-01",
+    "end": "today"
+  },
+  "request": {
+    "transport": "component",
+    "method": "POST",
+    "frame": "/pxf-newSpottrade-out/#/pxf-newSpottrade-out/zqsdzclyc",
+    "existing_frame_only": true,
+    "path": "/px-spottrade-sn-out/spottradeGeneral/queryList3",
+    "component": "*",
+    "match": {
+      "__pmosJilinDataset": "JL281"
+    },
+    "call": "__pmosJilinQuery",
+    "args": [
+      "{date}",
+      1,
+      200
+    ],
+    "prepare": [
+      {
+        "script": "jilin_bind_query",
+        "args": {
+          "dataset": "JL281",
+          "title": "周前水电（含抽蓄）总出力预测",
+          "component": null,
+          "route": "/pxf-newSpottrade-out/zqsdzclyc",
+          "periodKind": "day",
+          "preparePeriod": "{date}",
+          "preparePageSize": 200,
+          "maxPageSize": 200,
+          "dateLabels": [
+            "选择日期"
+          ],
+          "dateInputCount": 1,
+          "pending": false
+        }
+      }
+    ],
+    "pagination": {
+      "page": "args.1",
+      "page_size": 200,
+      "first_page": 1,
+      "records": "data.records",
+      "total": "data.total",
+      "max_pages": 10000
+    },
+    "match_request_body": {
+      "date": "{date}"
+    }
+  },
+  "response": {
+    "kind": "json"
+  },
+  "source": {
+    "schema": "jilin-dataset-source/1",
+    "batch": "JL2-B04",
+    "menu_path": [
+      "信息披露",
+      "省内现货信息披露",
+      "周前水电（含抽蓄）总出力预测"
+    ],
+    "alias_source_menu_path": null,
+    "menu_identity_sha256": "356b32a12ee45782b50c683164a6a02425cfc052a549347f3aeb88740294e463",
+    "alias_of": null,
+    "possible_alias_of": [],
+    "originals": [
+      {
+        "sha256": "d9b292556eab7f6cde10ec7f8e1b39b6f0e35d159fe8a236028f83f16afb6bbf",
+        "file": "evidence/snapshots/raw/d9b292556eab7f6cde10ec7f8e1b39b6f0e35d159fe8a236028f83f16afb6bbf.bin",
+        "path": "/px-spottrade-sn-out/spottradeGeneral/queryList3"
+      },
+      {
+        "sha256": "be04a67abc2b40671eb3c5317080a9e3c1e47f3a4845791bb5a9aed0c29ac1a6",
+        "file": "evidence/snapshots/raw/be04a67abc2b40671eb3c5317080a9e3c1e47f3a4845791bb5a9aed0c29ac1a6.bin",
+        "path": "/px-spottrade-sn-out/spottradeGeneral/queryList3"
+      },
+      {
+        "sha256": "b4e93b922dd2cd9b422d28c29a43edf4a526853361730ef9c2fe1f9f7936690e",
+        "file": "evidence/snapshots/raw/b4e93b922dd2cd9b422d28c29a43edf4a526853361730ef9c2fe1f9f7936690e.bin",
+        "path": "/px-spottrade-sn-out/spottradeGeneral/queryList3"
+      },
+      {
+        "sha256": "ee98c1657f5db12d3085d2b1f37f0437e31687bf0905d1981f942dd2effd6cf8",
+        "file": "evidence/snapshots/raw/ee98c1657f5db12d3085d2b1f37f0437e31687bf0905d1981f942dd2effd6cf8.bin",
+        "path": "/px-spottrade-sn-out/spottradeGeneral/queryList3"
+      }
+    ],
+    "primary_sha256": "ee98c1657f5db12d3085d2b1f37f0437e31687bf0905d1981f942dd2effd6cf8",
+    "screenshots": [
+      {
+        "kind": "full",
+        "file": "evidence/screenshots/menu_356b32a12ee45782/landing_full.png",
+        "sha256": "9ed884989eb821428dbb264e8984d0b52b8360c85eacf4843d230111814069fa",
+        "matches_sha256": true
+      },
+      {
+        "kind": "area",
+        "file": "evidence/screenshots/menu_356b32a12ee45782/landing_area.png",
+        "sha256": "68aca52d46b53769b94516713a981cbfbc6b0306b06a17d7fb95fae7da16d42f",
+        "matches_sha256": true
+      }
+    ],
+    "snapshot": null,
+    "parser": "pmos.adapters.jilin.decode",
+    "decoder_contract": {
+      "kind": "json",
+      "response_period_fields": [
+        "date"
+      ],
+      "response_period_format": "iso_day",
+      "shape": "mybatis_page",
+      "status_field": "code",
+      "success_statuses": [
+        0,
+        "0",
+        200,
+        "200"
+      ],
+      "required_row_fields": [
+        "date",
+        "name",
+        "value"
+      ],
+      "allow_null_empty_list": false,
+      "allow_zero_reported_pages": false,
+      "nonempty_schema_observed": true
+    },
+    "reused_parser": "jilin.mybatis",
+    "reuse_reason": "山西/冀北原解析器要求 data.list；吉林现货实际为 data.records/current/size，需显式容器适配。",
+    "period_start_basis": "requested_window_not_verified_earliest_nonempty",
+    "requested_window_start": "2026-01-01",
+    "earliest_nonempty_verified": false,
+    "scope_strategy": "native_default_verified_union",
+    "native_filter_request_binding": {
+      "filter_1": "point"
+    },
+    "native_filter_default_absent": true,
+    "options_from_native_component": true,
+    "real_option_values_in_git": false,
+    "all_options_verified": true,
+    "download_candidates_only": false,
+    "attachment_runtime_implemented": null,
+    "cost_estimate": {
+      "basis": "constant_sample_density_scenario_not_annual_observation",
+      "sample_total_rows": 96,
+      "default_page_requests": 3240,
+      "deduplicated_requests": 3240,
+      "spacing_seconds": 3239,
+      "spacing_days": 0.03749,
+      "max_native_page_size_scenario_requests": 324,
+      "max_page_scenario_proven": false,
+      "attachment_references_updated_in_2026": null,
+      "attachments_download_cost": null
+    },
+    "ui_headers": [
+      "序号",
+      "日期",
+      "时段",
+      "预测值（MW）"
+    ],
+    "lifecycle": {
+      "official_attempt_id": 84,
+      "sampled": true,
+      "verified": false,
+      "reason": "official_sample_gate_closed_offline_replay_is_not_an_attempt"
+    },
+    "pending": [
+      "official_attempt_gate_closed",
+      "earliest_nonempty_date_pending",
+      "date_change_vs_query_event_single_request_binding_pending",
+      "complete_cross_page_runtime_binding_pending",
+      "runtime_native_glue_online_verification_pending"
+    ],
+    "formal_cli_decoder_routing": "pending_common_owner_review_no_public_code_changed",
+    "runtime_reviewed": false,
+    "runtime_review_reason": "offline_specs_and_synthetic_glue_only_no_official_online_attempt",
+    "filter_coverage_sha256": "1763cd5a0d60bf411280e9b9fe7a64711aa9a59095a70d7d5bc64a640c006f57"
+  },
+  "history": [
+    {
+      "at": "2026-11-20T16:12:24.689722+08:00",
+      "event": "candidate_from_saved_jl1_evidence",
+      "batch": "JL2-B04",
+      "original_count": 4,
+      "new_business_requests": 0,
+      "official_attempt_id": null,
+      "state_reason": "candidate_until_official_attempt_and_boundaries_pass"
+    },
+    {
+      "at": "2026-11-20T16:12:27.553445+08:00",
+      "event": "offline_original_replay",
+      "batch": "JL2-B04",
+      "official_attempt_id": null,
+      "website_requests": 0,
+      "receipt_sha256": "b6b299492ebfb2c24d3e146d43515ee8aa3b582e34f9fc1c9f32459f67707e81",
+      "decoded_originals": 4,
+      "rejected_originals": 0,
+      "raw_sha256": [
+        "d9b292556eab7f6cde10ec7f8e1b39b6f0e35d159fe8a236028f83f16afb6bbf",
+        "be04a67abc2b40671eb3c5317080a9e3c1e47f3a4845791bb5a9aed0c29ac1a6",
+        "b4e93b922dd2cd9b422d28c29a43edf4a526853361730ef9c2fe1f9f7936690e",
+        "ee98c1657f5db12d3085d2b1f37f0437e31687bf0905d1981f942dd2effd6cf8"
+      ],
+      "parsed_sha256": [
+        "a9051c2898a8642b2067f71323c86ed0964bdb187ce25a4cddccabdce2e6f9e9",
+        "002b5156fb6a89ecf8e3e3998194b49544e6ae33dae8c02c5d681013e2d143fe",
+        "888de405ebb4bed7bb2ba80bc02561452b7d2158702708be4ead4c235e080c00",
+        "bffc523bd43d1c8b595878edc61b306ab2d1bf094bf8390d3bde4e2ef7b1c48a"
+      ],
+      "source_fields_preserved": true,
+      "matching_saved_tables": 3,
+      "mismatching_row_counts": 0,
+      "table_comparisons": [
+        {
+          "source_sha256": "d9b292556eab7f6cde10ec7f8e1b39b6f0e35d159fe8a236028f83f16afb6bbf",
+          "snapshot_sha256": "1f990a6f953537f155c5ef4fe3663c6780caa31a0a817cf9b3b96a79ca20ae5d",
+          "source_rows": 10,
+          "visible_data_rows": 10,
+          "row_count_match": true,
+          "mapped_columns": 2,
+          "matching_rows": 10,
+          "first_row_match": true,
+          "last_row_match": true,
+          "all_mapped_values_match": true,
+          "unmapped_columns": 2,
+          "semantic_acceptance_complete": false
+        },
+        {
+          "source_sha256": "b4e93b922dd2cd9b422d28c29a43edf4a526853361730ef9c2fe1f9f7936690e",
+          "snapshot_sha256": "82a118562ca4a9f8d3da05ad943ff547ec9cb0b588143a2d410f16c407061f64",
+          "source_rows": 10,
+          "visible_data_rows": 10,
+          "row_count_match": true,
+          "mapped_columns": 2,
+          "matching_rows": 10,
+          "first_row_match": true,
+          "last_row_match": true,
+          "all_mapped_values_match": true,
+          "unmapped_columns": 2,
+          "semantic_acceptance_complete": false
+        },
+        {
+          "source_sha256": "ee98c1657f5db12d3085d2b1f37f0437e31687bf0905d1981f942dd2effd6cf8",
+          "snapshot_sha256": "c07ddf8b8fb8f1f343132d274499242dcb88780b45c402818f312409a1cf3488",
+          "source_rows": 6,
+          "visible_data_rows": 6,
+          "row_count_match": true,
+          "mapped_columns": 2,
+          "matching_rows": 6,
+          "first_row_match": true,
+          "last_row_match": true,
+          "all_mapped_values_match": true,
+          "unmapped_columns": 2,
+          "semantic_acceptance_complete": false
+        }
+      ],
+      "screenshots": [
+        {
+          "kind": "full",
+          "sha256": "9ed884989eb821428dbb264e8984d0b52b8360c85eacf4843d230111814069fa",
+          "hash_match": true
+        },
+        {
+          "kind": "area",
+          "sha256": "68aca52d46b53769b94516713a981cbfbc6b0306b06a17d7fb95fae7da16d42f",
+          "hash_match": true
+        }
+      ],
+      "unit_state": "original_ui_headers_retained_no_unit_inference",
+      "sum_state": "per_field_arithmetic_in_private_audit_not_semantic_total_acceptance",
+      "null_zero_state": "original_fields_and_missing_keys_preserved",
+      "boundaries": "offline_saved_evidence_only_online_pending",
+      "lifecycle_status": "candidate"
+    },
+    {
+      "at": "2026-11-21T01:43:10+08:00",
+      "coverage": "selected_page_only",
+      "event": "sample_ok",
+      "identity_key": "583a7418c483abdd307d5071526c5c7776f2823aac426adccdb4b338b08702cf",
+      "official_attempt_id": 84,
+      "page": 1,
+      "period": "2026-11-20",
+      "result": "saved",
+      "sha256": "726679e48dba229f2a5b3a54802d60b510cceb91216964037d375fb22853df27"
+    },
+    {
+      "at": "2026-11-21T02:00:44+08:00",
+      "coverage": "selected_page_only",
+      "event": "sample_ok",
+      "identity_key": "a6a02a911d3d5a93f2ba7efd84c5e4d00245d690f8548920a647a12fa9f75263",
+      "official_attempt_id": 103,
+      "page": 1,
+      "period": "2026-11-19",
+      "result": "saved",
+      "sha256": "99a4675ad2312d50ef727c627180820e7cf632262e03a916a66179431cd79f62"
+    },
+    {
+      "at": "2026-11-22T22:33:19+08:00",
+      "event": "enabled"
+    }
+  ]
+}

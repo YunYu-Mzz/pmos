@@ -1,0 +1,274 @@
+{
+  "id": "JL563",
+  "name": "电力辅助服务考核、补偿和分摊明细",
+  "status": "enabled",
+  "period": {
+    "kind": "snapshot"
+  },
+  "request": {
+    "transport": "component",
+    "method": "POST",
+    "frame": "/pxf-settlement-outnetpub/#/pxf-settlement-outnetpub/columnHomeLeftMenuNew",
+    "existing_frame_only": true,
+    "path": "/px-settlement-infpubquery/ipDisclosureApply/getData",
+    "component": "*",
+    "match": {
+      "__pmosJilinDataset": "JL563"
+    },
+    "call": "__pmosJilinQuery",
+    "args": [
+      "{date}",
+      1,
+      1000
+    ],
+    "prepare": [
+      {
+        "script": "jilin_bind_query",
+        "args": {
+          "dataset": "JL563",
+          "title": "电力辅助服务考核、补偿和分摊明细",
+          "component": "operationOrganizationQuery",
+          "route": null,
+          "periodKind": "snapshot",
+          "maxPageSize": 1000,
+          "dateLabels": [],
+          "dateInputCount": 1,
+          "pending": false
+        }
+      }
+    ],
+    "pagination": {
+      "page": "args.1",
+      "page_size": 1000,
+      "first_page": 1,
+      "records": "data.list",
+      "total": "data.total",
+      "max_pages": 10000
+    }
+  },
+  "response": {
+    "kind": "json"
+  },
+  "source": {
+    "schema": "jilin-dataset-source/1",
+    "batch": "JL2-B01",
+    "menu_path": [
+      "综合查询",
+      "市场运营",
+      "结算信息",
+      "电力辅助服务考核、补偿和分摊明细"
+    ],
+    "menu_identity_sha256": "9454eb56d0fada92ef18bbcf6126c77011e1aad4d0990afa63f526322dcac95d",
+    "alias_of": null,
+    "possible_alias_of": [],
+    "originals": [
+      {
+        "sha256": "bd3f93c8e5f34cd40e4d4f58ec46647e390ccbef4fb3cb8a8fb05642d5c24378",
+        "path": "/px-settlement-infpubquery/ipDisclosureApply/getData"
+      }
+    ],
+    "primary_sha256": "bd3f93c8e5f34cd40e4d4f58ec46647e390ccbef4fb3cb8a8fb05642d5c24378",
+    "screenshots": [
+      {
+        "kind": "full",
+        "file": "evidence/comprehensive_20261120/frozen/images/b7bd8e63a0aec799492125ea9ceedf0d6e876a9df20f6a2b74fb537177dbbd30.png",
+        "sha256": "b7bd8e63a0aec799492125ea9ceedf0d6e876a9df20f6a2b74fb537177dbbd30",
+        "matches_sha256": true
+      },
+      {
+        "kind": "area",
+        "file": "evidence/comprehensive_20261120/frozen/images/fc6fc4c50116c967e416760955f91ccc5cf345a61cb003b6620050191c2eb9c1.png",
+        "sha256": "fc6fc4c50116c967e416760955f91ccc5cf345a61cb003b6620050191c2eb9c1",
+        "matches_sha256": true
+      }
+    ],
+    "snapshot": {
+      "file": "evidence/comprehensive_20261120/frozen/snapshots/fbac6b7e63c71e7bd9db8426cb7746290c6fbd7b85ee49533615256462aadc93.json",
+      "sha256": "fbac6b7e63c71e7bd9db8426cb7746290c6fbd7b85ee49533615256462aadc93",
+      "bytes": 94158,
+      "matches_sha256": true
+    },
+    "parser": "pmos.adapters.jilin.decode",
+    "decoder_contract": {
+      "kind": "json",
+      "shape": "publication_page",
+      "status_field": "status",
+      "success_statuses": [
+        0,
+        "0",
+        200,
+        "200"
+      ],
+      "required_row_fields": [
+        "guid",
+        "title",
+        "operateDate"
+      ],
+      "allow_null_empty_list": true,
+      "allow_zero_reported_pages": true,
+      "nonempty_schema_observed": true
+    },
+    "reused_parser": "shanxi.publication_list + jilin publication metadata",
+    "reuse_reason": "复用山西 PageHelper 容器；吉林附件字符串、页面已解密正文及 pages=0 单列证据，不把密文当正文。",
+    "period_start_basis": "requested_window_not_verified_earliest_nonempty",
+    "requested_window_start": "2026-01-01",
+    "earliest_nonempty_verified": false,
+    "scope_strategy": "native_no_filters_verified",
+    "options_from_native_component": true,
+    "real_option_values_in_git": false,
+    "all_options_verified": true,
+    "filter_coverage_sha256": "db733737fd025d9aad9ece66962bd0274ab10e6b8d8f37988a39ee1b4d9897db",
+    "download_candidates_only": true,
+    "attachment_runtime_implemented": false,
+    "cost_estimate": {
+      "basis": "one_current_snapshot_not_historical_daily",
+      "sample_total_rows": 50,
+      "default_page_requests": 1,
+      "deduplicated_requests": 1,
+      "spacing_seconds": 0,
+      "spacing_days": 0.0,
+      "max_native_page_size_scenario_requests": 1,
+      "max_page_scenario_proven": true,
+      "attachment_references_updated_in_2026": 11,
+      "attachments_download_cost": "not_measured"
+    },
+    "ui_headers": [
+      "标题",
+      "更新时间",
+      ""
+    ],
+    "lifecycle": {
+      "official_attempt_id": null,
+      "sampled": false,
+      "verified": false,
+      "reason": "official_sample_gate_closed_offline_replay_is_not_an_attempt"
+    },
+    "pending": [
+      "official_attempt_gate_closed",
+      "earliest_nonempty_date_pending",
+      "native_attachment_download_endpoint_or_ui_detail_binding_pending",
+      "complete_cross_page_runtime_binding_pending",
+      "runtime_native_glue_online_verification_pending",
+      "pdf_column_semantics_and_reported_totals_pending",
+      "one_2025_10_pdf_duplicate_row_number_preserved"
+    ],
+    "formal_cli_decoder_routing": "pending_common_owner_review_no_public_code_changed",
+    "runtime_reviewed": false,
+    "runtime_review_reason": "offline_specs_and_synthetic_glue_only_no_official_online_attempt",
+    "offline_pdf_parser": "pmos.adapters.jilin.decode(kind=pdf_tables)",
+    "offline_pdf_receipt_sha256": "dd0334110a5e65413d008505e5825557337d728fdafa92735c44a5443fa5bd80"
+  },
+  "history": [
+    {
+      "at": "2026-11-20T16:04:24.892717+08:00",
+      "event": "candidate_from_saved_jl1_evidence",
+      "batch": "JL2-B01",
+      "original_count": 1,
+      "new_business_requests": 0,
+      "official_attempt_id": null,
+      "state_reason": "candidate_until_official_attempt_and_boundaries_pass"
+    },
+    {
+      "at": "2026-11-20T16:06:52.605767+08:00",
+      "event": "offline_original_replay",
+      "batch": "JL2-B01",
+      "official_attempt_id": null,
+      "website_requests": 0,
+      "receipt_sha256": "99027a30ec429578b510ce901ab59f197b9a1bd93cee1ffcf16aa60ebd1c809f",
+      "decoded_originals": 1,
+      "rejected_originals": 0,
+      "raw_sha256": [
+        "bd3f93c8e5f34cd40e4d4f58ec46647e390ccbef4fb3cb8a8fb05642d5c24378"
+      ],
+      "parsed_sha256": [
+        "c72b865dc16760ce518d19333a47a54109591e0ae475f3f85c8123680286af2c"
+      ],
+      "source_fields_preserved": true,
+      "matching_saved_tables": 1,
+      "mismatching_row_counts": 0,
+      "table_comparisons": [
+        {
+          "source_sha256": "bd3f93c8e5f34cd40e4d4f58ec46647e390ccbef4fb3cb8a8fb05642d5c24378",
+          "snapshot_sha256": "fbac6b7e63c71e7bd9db8426cb7746290c6fbd7b85ee49533615256462aadc93",
+          "source_rows": 50,
+          "visible_data_rows": 50,
+          "row_count_match": true,
+          "mapped_columns": 2,
+          "matching_rows": 50,
+          "first_row_match": true,
+          "last_row_match": true,
+          "all_mapped_values_match": true,
+          "unmapped_columns": 1,
+          "semantic_acceptance_complete": false
+        }
+      ],
+      "screenshots": [
+        {
+          "kind": "full",
+          "sha256": "b7bd8e63a0aec799492125ea9ceedf0d6e876a9df20f6a2b74fb537177dbbd30",
+          "hash_match": true
+        },
+        {
+          "kind": "area",
+          "sha256": "fc6fc4c50116c967e416760955f91ccc5cf345a61cb003b6620050191c2eb9c1",
+          "hash_match": true
+        }
+      ],
+      "unit_state": "original_ui_headers_retained_no_unit_inference",
+      "sum_state": "per_field_arithmetic_in_private_audit_not_semantic_total_acceptance",
+      "null_zero_state": "original_fields_and_missing_keys_preserved",
+      "boundaries": "offline_saved_evidence_only_online_pending",
+      "lifecycle_status": "candidate"
+    },
+    {
+      "at": "2026-11-20T17:08:17.987314+08:00",
+      "event": "existing_pdf_originals_replayed",
+      "new_downloads": 0,
+      "website_requests": 0,
+      "official_attempt_id": null,
+      "receipt_sha256": "dd0334110a5e65413d008505e5825557337d728fdafa92735c44a5443fa5bd80",
+      "files": 27,
+      "pages": 85,
+      "source_sha256": [
+        "4e1b9d87579ff6376bc477e2b2f87e75b293429623ae29d265bb84bd127cbbfd",
+        "76df26aac25b266f226458085cc4174493e35efdeec30470e0d27a3fb6bd5897",
+        "83bc26284cc7536f43d85225ffb91819849bf5aba3ece6c562703e2a344cef8d",
+        "621fdb90c9dab5c92e70bc741c67520b757ac4f48975a0339fd25fdf7f32b99e",
+        "8fcb3dea038432acef1c31e6751ddee6b42ea87789682cd74f7b001be783c568",
+        "f69c4bc6ac52cb4d80312613135562c54018831deb52d357af0c3d60d7779b70",
+        "b74d07bc59386d33b58b372f710814a187bd2be2329d5e2edc866b50a1613b93",
+        "26c2a9b9e4b84a60f6c78e29b9cf299734c5581c8175ae148212b266834116ec",
+        "2ae3cc5a01066b5c122039fd8495332762d4e3983cf1da92be83463f571f4a74",
+        "f0d7fa7f4ff0600fca8417bd56981e03b46136313449e833430b5f81d03b7fe5",
+        "e1143cc5d2ac708761e8ff230cd955cfc0773d98934593b0718244543448dd91",
+        "46bacf3af5cdb99106714a1482c14b7311fa8ed07dd94a61c66bbedbea46b408",
+        "0bb208f57a0036568f8dd0fdf1436810b7aaee1aa3719fb84c06ab2db385ae35",
+        "9ecac52a004e21e2d4a01dc1bfe4006785e302d0c16a228cd41de8cb1f2fc4f5",
+        "21448442ea0469146e24c07d4aff4d2411f810028959dc7132634fb25ff836a1",
+        "b8b700b346d3d2694090c51b039f3993b9440ec8727123f70b3efa57354d800c",
+        "e5d9c90938bdb423c353160354aff4f22c8cee849b499e601323743b7287c555",
+        "006a3e868d728f4f1e5317db98e7cb24217e062561bab82e2623e17f9920eb11",
+        "4917ec84ac2f25fb7db705f76c99a2b102eb61b56bf8b62d95669c49435887b4",
+        "cb171a83e60750a5ce51ddd6baf7e104638f6d0c1b29d2c9cf2e2d89046463b5",
+        "2c3f9da1a994db1925e2e76685c0901d8de809402763e64f8d1269d7623f7cbf",
+        "9db7abbc5ef3081ca94cb9ab6788b44f83a2178d7bc27611ce53d50ea54b1d33",
+        "d0a379d52024c31f4ea912869be8832a339ad34931eaf77bf25cbf447bfade15",
+        "5e79d76e202b320428c436777999ae775ec4f3fa0b5a8cf7f0461198f6bc39f4",
+        "382d3898cf6ad10aef5968dbcb8bab3a6da32d26580ee18bbeda1a666dfe817f",
+        "2b427b0be2c536ee8a5a60afce6c60a3a4ed6bd46e7d21a514cf1b2e5beee70a",
+        "0a55b49dd381e911e6b597e316dc0d3246ea37cc784a2666dd98a6eb6793c106"
+      ],
+      "all_native_pdf_cells_preserved": true,
+      "numbered_body_rows": 6316,
+      "continuous_numbered_reports": 24,
+      "supplementary_four_column_reports": 2,
+      "one_report_contains_duplicate_sequence": 145,
+      "numeric_columns_and_business_totals_verified": false
+    },
+    {
+      "at": "2026-11-22T23:43:22+08:00",
+      "event": "enabled",
+      "force_reason": "剩下的直接全部加进去跑"
+    }
+  ]
+}

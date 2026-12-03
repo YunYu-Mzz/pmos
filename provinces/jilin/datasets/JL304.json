@@ -1,0 +1,234 @@
+{
+  "id": "JL304",
+  "name": "基础运营信息",
+  "status": "enabled",
+  "period": {
+    "kind": "month",
+    "start": "2026-01",
+    "end": "today"
+  },
+  "request": {
+    "transport": "component",
+    "method": "POST",
+    "frame": "/pxf-settlement-outnetpub/#/pxf-settlement-outnetpub/InformationDisclosureRouter/BasicOperationInformation",
+    "existing_frame_only": true,
+    "path": "/px-settlement-infpubquery/basicOperation/queryIpPowerPlantInfo",
+    "component": "*",
+    "match": {
+      "__pmosJilinDataset": "JL304"
+    },
+    "call": "__pmosJilinQuery",
+    "args": [
+      "{month}",
+      1,
+      20
+    ],
+    "prepare": [
+      {
+        "script": "jilin_bind_query",
+        "args": {
+          "dataset": "JL304",
+          "title": "基础运营信息",
+          "component": null,
+          "route": "/pxf-settlement-outnetpub/InformationDisclosureRouter/BasicOperationInformation",
+          "periodKind": "month",
+          "maxPageSize": 20,
+          "dateLabels": [
+            "选择月"
+          ],
+          "dateInputCount": 1,
+          "pending": false
+        }
+      }
+    ],
+    "pagination": {
+      "page": "args.1",
+      "page_size": 20,
+      "first_page": 1,
+      "records": "data.list",
+      "total": "data.total",
+      "max_pages": 10000
+    },
+    "match_request_body": {
+      "data.nowTime": "{month}"
+    }
+  },
+  "response": {
+    "kind": "json"
+  },
+  "source": {
+    "schema": "jilin-dataset-source/1",
+    "batch": "JL2-B19",
+    "menu_path": [
+      "信息披露",
+      "市场信息披露",
+      "基础运营信息"
+    ],
+    "alias_source_menu_path": null,
+    "menu_identity_sha256": "f88dfc5b1b063a2c6af38c7ddf907fe1cc60423f0649595989f2a2143941a635",
+    "alias_of": null,
+    "possible_alias_of": [],
+    "originals": [
+      {
+        "sha256": "2bb9384428190efed5ca22bdc224528ce1fc5384c6f586706857407b09039f5f",
+        "file": "evidence/snapshots/raw/2bb9384428190efed5ca22bdc224528ce1fc5384c6f586706857407b09039f5f.bin",
+        "path": "/px-settlement-infpubquery/basicOperation/queryIpPowerPlantInfo"
+      }
+    ],
+    "primary_sha256": "2bb9384428190efed5ca22bdc224528ce1fc5384c6f586706857407b09039f5f",
+    "screenshots": [
+      {
+        "kind": "full",
+        "file": "evidence/screenshots/menu_f88dfc5b1b063a2c/landing_full.png",
+        "sha256": "a7279c1f093f45ffaf4cb6eeeb4bd9c633a110ab6f24e042ac2ca35291912734",
+        "matches_sha256": true
+      },
+      {
+        "kind": "area",
+        "file": "evidence/screenshots/menu_f88dfc5b1b063a2c/landing_area.png",
+        "sha256": "e5118029cb4a83e75c5812e4718b7fda77f72bdc186006d635bb07afb260ac36",
+        "matches_sha256": true
+      }
+    ],
+    "snapshot": null,
+    "parser": "pmos.adapters.jilin.decode",
+    "decoder_contract": {
+      "kind": "json",
+      "shape": "pagehelper_page",
+      "status_field": "status",
+      "success_statuses": [
+        0,
+        "0",
+        200,
+        "200"
+      ],
+      "required_row_fields": [],
+      "allow_null_empty_list": false,
+      "allow_zero_reported_pages": false,
+      "reported_pages_equals_total": false,
+      "nonempty_schema_observed": false
+    },
+    "reused_parser": "shanxi.paged_records + jilin.pagehelper",
+    "reuse_reason": "只复用已有明确容器；未观察业务行时拒绝猜字段和成功形态。",
+    "period_start_basis": "requested_window_not_verified_earliest_nonempty",
+    "requested_window_start": "2026-01-01",
+    "earliest_nonempty_verified": false,
+    "scope_strategy": "native_default_verified_all_empty_samples",
+    "native_filter_request_binding": {
+      "filter_1": "data.marketId"
+    },
+    "native_filter_default_blank": true,
+    "filter_coverage_sha256": "22c8c1db97d43da66d3b2316cde255fdc00c6b0f7bafc4e587a706a96d8fb888",
+    "options_from_native_component": true,
+    "real_option_values_in_git": false,
+    "all_options_verified": true,
+    "download_candidates_only": false,
+    "attachment_runtime_implemented": null,
+    "cost_estimate": {
+      "basis": "constant_sample_density_scenario_not_annual_observation",
+      "sample_total_rows": 0,
+      "default_page_requests": 11,
+      "deduplicated_requests": 11,
+      "spacing_seconds": 10,
+      "spacing_days": 0.00012,
+      "max_native_page_size_scenario_requests": 11,
+      "max_page_scenario_proven": false,
+      "attachment_references_updated_in_2026": null,
+      "attachments_download_cost": null
+    },
+    "ui_headers": [
+      "序号",
+      "电厂名称",
+      "机组名称",
+      "业务场景",
+      "机组类型",
+      "接入电压",
+      "机组铭牌容量(兆瓦)",
+      "最大技术出力(兆瓦)",
+      "最小技术出力(兆瓦)",
+      ""
+    ],
+    "lifecycle": {
+      "official_attempt_id": null,
+      "sampled": false,
+      "verified": false,
+      "reason": "official_sample_gate_closed_offline_replay_is_not_an_attempt"
+    },
+    "pending": [
+      "official_attempt_gate_closed",
+      "earliest_nonempty_date_pending",
+      "all_options_boundary_pending",
+      "date_change_vs_query_event_single_request_binding_pending",
+      "complete_cross_page_runtime_binding_pending",
+      "runtime_native_glue_online_verification_pending"
+    ],
+    "formal_cli_decoder_routing": "pending_common_owner_review_no_public_code_changed",
+    "runtime_reviewed": false,
+    "runtime_review_reason": "offline_specs_and_synthetic_glue_only_no_official_online_attempt"
+  },
+  "history": [
+    {
+      "at": "2026-11-20T16:31:12.564916+08:00",
+      "event": "candidate_from_saved_jl1_evidence",
+      "batch": "JL2-B19",
+      "original_count": 1,
+      "new_business_requests": 0,
+      "official_attempt_id": null,
+      "state_reason": "candidate_until_official_attempt_and_boundaries_pass"
+    },
+    {
+      "at": "2026-11-20T16:32:45.307405+08:00",
+      "event": "offline_original_replay",
+      "batch": "JL2-B19",
+      "official_attempt_id": null,
+      "website_requests": 0,
+      "receipt_sha256": "29f090d1d2f99bd97acbd8e4db78a7c2bf3593d5181454a17bd95436f28e1fce",
+      "decoded_originals": 1,
+      "rejected_originals": 0,
+      "raw_sha256": [
+        "2bb9384428190efed5ca22bdc224528ce1fc5384c6f586706857407b09039f5f"
+      ],
+      "parsed_sha256": [
+        "294ec11395eb4c09117143bebde716eda09e59e021017b0dc0a33e7f915fc8ed"
+      ],
+      "source_fields_preserved": true,
+      "matching_saved_tables": 0,
+      "mismatching_row_counts": 0,
+      "table_comparisons": [
+        {
+          "source_sha256": "2bb9384428190efed5ca22bdc224528ce1fc5384c6f586706857407b09039f5f",
+          "snapshot_sha256": "f68786d9c5756706a84707d4bcaaa7b0b371f5ad18b9ad04a0f96d8d3b7fd46e",
+          "source_rows": 0,
+          "visible_data_rows": 0,
+          "row_count_match": true,
+          "all_mapped_values_match": false,
+          "mapped_columns": 0,
+          "reason": "column_mapping_pending",
+          "semantic_acceptance_complete": false
+        }
+      ],
+      "screenshots": [
+        {
+          "kind": "full",
+          "sha256": "a7279c1f093f45ffaf4cb6eeeb4bd9c633a110ab6f24e042ac2ca35291912734",
+          "hash_match": true
+        },
+        {
+          "kind": "area",
+          "sha256": "e5118029cb4a83e75c5812e4718b7fda77f72bdc186006d635bb07afb260ac36",
+          "hash_match": true
+        }
+      ],
+      "unit_state": "original_ui_headers_retained_no_unit_inference",
+      "sum_state": "per_field_arithmetic_in_private_audit_not_semantic_total_acceptance",
+      "null_zero_state": "original_fields_and_missing_keys_preserved",
+      "boundaries": "offline_saved_evidence_only_online_pending",
+      "lifecycle_status": "candidate"
+    },
+    {
+      "at": "2026-11-22T23:43:22+08:00",
+      "event": "enabled",
+      "force_reason": "剩下的直接全部加进去跑"
+    }
+  ]
+}

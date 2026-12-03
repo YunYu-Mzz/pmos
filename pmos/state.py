@@ -6,6 +6,9 @@ response bodies or raw exception text.
 """
 from __future__ import annotations
 
+from collections.abc import Iterable
+from contextlib import contextmanager
+import fcntl
 import json
 import os
 import re
@@ -71,6 +74,34 @@ class StateStore:
 
     def remove(self, name: str) -> None:
         eperm_retry(self.path(name).unlink, missing_ok=True)
+
+    @contextmanager
+    def _edit_state_map(self, name):
+        # Serialize changes from the worker and operator commands.
+        descriptor = os.open(self.root / f".{name}.lock", os.O_CREAT | os.O_RDWR, 0o600)
+        try:
+            fcntl.flock(descriptor, fcntl.LOCK_EX)
+            before = self.read(name, {}) or {}
+            after = dict(before)
+            yield after
+            if after != before:
+                self.write(name, after)
+        finally:
+            os.close(descriptor)
+
+    def edit_dataset_holds(self):
+        return self._edit_state_map("dataset_holds")
+
+    def increment_unsent_streak(self, dataset: str) -> int:
+        with self._edit_state_map("unsent_streaks") as streaks:
+            count = streaks.get(dataset, 0) + 1
+            streaks[dataset] = count
+        return count
+
+    def clear_unsent_streaks(self, datasets: Iterable[str]) -> None:
+        with self._edit_state_map("unsent_streaks") as streaks:
+            for dataset in datasets:
+                streaks.pop(dataset, None)
 
     def event(self, phase: str, **fields: Any) -> dict:
         record = {"at": now_iso(), "phase": code(phase, "phase"), **fields}

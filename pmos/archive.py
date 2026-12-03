@@ -31,11 +31,13 @@ class ArchiveError(ValueError):
 
 
 class Archive:
-    def __init__(self, root: Path | str, province: str):
+    def __init__(self, root: Path | str, province: str, *, create: bool = True):
         self.root = Path(root)
         self.province = province
         self.manifest = self.root / "manifest.jsonl"
-        self.root.mkdir(parents=True, exist_ok=True, mode=0o700)
+        self._create = create
+        if create:
+            self.root.mkdir(parents=True, exist_ok=True, mode=0o700)
         self.link_from: "Archive | None" = None   # the archive whose copy of the same bytes this one may share
         self.latest: tuple[str, Path] | None = None
         self._known_size = 0
@@ -60,6 +62,8 @@ class Archive:
 
     def _store(self, dataset: str, period: str, payload: bytes, extension: str, *, scope: str = "",
                acquisition: str = "browser_request", **receipt) -> dict:
+        if not self._create:
+            raise ArchiveError("archive_write_disabled")
         if extension not in EXTENSIONS:
             raise ArchiveError("extension_unsupported")
         if not payload:

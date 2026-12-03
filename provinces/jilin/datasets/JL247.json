@@ -1,0 +1,794 @@
+{
+  "id": "JL247",
+  "name": "非市场化机组总出力预测信息",
+  "status": "enabled",
+  "period": {
+    "kind": "day",
+    "start": "2026-01-01",
+    "end": "today"
+  },
+  "request": {
+    "transport": "component",
+    "method": "POST",
+    "frame": "/pxf-newSpottrade-out/#/pxf-newSpottrade-out/fschjzfdzclyc",
+    "existing_frame_only": true,
+    "path": "/px-spottrade-sn-out/spottradeGeneral/queryList",
+    "component": "*",
+    "match": {
+      "__pmosJilinDataset": "JL247"
+    },
+    "match_request_body": {
+      "date": "{date}"
+    },
+    "call": "__pmosJilinQuery",
+    "args": [
+      "{date}",
+      1,
+      200
+    ],
+    "prepare": [
+      {
+        "script": "jilin_bind_query",
+        "args": {
+          "dataset": "JL247",
+          "title": "非市场化机组总出力预测信息",
+          "component": null,
+          "route": "/pxf-newSpottrade-out/fschjzfdzclyc",
+          "periodKind": "day",
+          "preparePeriod": "{date}",
+          "preparePageSize": 200,
+          "maxPageSize": 200,
+          "dateLabels": [
+            "选择日期"
+          ],
+          "dateInputCount": 1,
+          "pending": false
+        }
+      }
+    ],
+    "pagination": {
+      "page": "args.1",
+      "page_size": 200,
+      "first_page": 1,
+      "records": "data.records",
+      "total": "data.total",
+      "max_pages": 10000
+    }
+  },
+  "response": {
+    "kind": "json"
+  },
+  "source": {
+    "schema": "jilin-dataset-source/1",
+    "batch": "JL2-B03",
+    "menu_path": [
+      "信息披露",
+      "省内现货信息披露",
+      "非市场化机组总出力预测信息"
+    ],
+    "alias_source_menu_path": null,
+    "menu_identity_sha256": "b08de9f9868eb5cf27817126a77971c0421837eed834bc7c4ddc79639f293eb3",
+    "alias_of": null,
+    "possible_alias_of": [],
+    "originals": [
+      {
+        "sha256": "292b2bbf14a5cab36f8047624da73fa21c537690d584bef2a6048b274ed6e045",
+        "file": "evidence/snapshots/raw/292b2bbf14a5cab36f8047624da73fa21c537690d584bef2a6048b274ed6e045.bin",
+        "path": "/px-spottrade-sn-out/spottradeGeneral/queryList"
+      },
+      {
+        "sha256": "d3bfdb8272223089cfd8c696645d69357a9b20b6e717dff3bbdde904abb2e4e0",
+        "file": "evidence/snapshots/raw/d3bfdb8272223089cfd8c696645d69357a9b20b6e717dff3bbdde904abb2e4e0.bin",
+        "path": "/px-spottrade-sn-out/spottradeGeneral/queryList"
+      },
+      {
+        "sha256": "3cda8fb28ffd74b30daa55a532ddd49cff1bcb35b396a35e71b89baee6b652f0",
+        "file": "evidence/snapshots/raw/3cda8fb28ffd74b30daa55a532ddd49cff1bcb35b396a35e71b89baee6b652f0.bin",
+        "path": "/px-spottrade-sn-out/spottradeGeneral/queryList"
+      },
+      {
+        "sha256": "69e161ad9bd36f11139a939daa231b398cde7045538812b445f2a872c693d18d",
+        "file": "evidence/snapshots/raw/69e161ad9bd36f11139a939daa231b398cde7045538812b445f2a872c693d18d.bin",
+        "path": "/px-spottrade-sn-out/spottradeGeneral/queryList"
+      },
+      {
+        "sha256": "5a3047d7f67c057c6dfaaf29b7e2951346d9fea76181df3ec8fbef79d9bfc447",
+        "file": "evidence/snapshots/raw/5a3047d7f67c057c6dfaaf29b7e2951346d9fea76181df3ec8fbef79d9bfc447.bin",
+        "path": "/px-spottrade-sn-out/spottradeGeneral/queryList"
+      },
+      {
+        "sha256": "8b57bc5c2d8e5ee31024fc8f1b8e40c14bc32a8ac41e7d94d6a8e34ce147bcbb",
+        "file": "evidence/snapshots/raw/8b57bc5c2d8e5ee31024fc8f1b8e40c14bc32a8ac41e7d94d6a8e34ce147bcbb.bin",
+        "path": "/px-spottrade-sn-out/spottradeGeneral/queryList"
+      },
+      {
+        "sha256": "589993de7577dee7039771d651ce1f09274f728bdf36487b0a2ee5c571ca9091",
+        "file": "evidence/snapshots/raw/589993de7577dee7039771d651ce1f09274f728bdf36487b0a2ee5c571ca9091.bin",
+        "path": "/px-spottrade-sn-out/spottradeGeneral/queryList"
+      }
+    ],
+    "primary_sha256": "3cda8fb28ffd74b30daa55a532ddd49cff1bcb35b396a35e71b89baee6b652f0",
+    "screenshots": [
+      {
+        "kind": "full",
+        "file": "evidence/screenshots/menu_b08de9f9868eb5cf/landing_full.png",
+        "sha256": "a8b1f3b7365932d19db3e791a9bc38d35b8ce914a629d38dc254bd9ae8d95415",
+        "matches_sha256": true
+      },
+      {
+        "kind": "area",
+        "file": "evidence/screenshots/menu_b08de9f9868eb5cf/landing_area.png",
+        "sha256": "4279bef30f94691217e76c1dcc2195ef98d6e4630ada1c32309fc617972e13b9",
+        "matches_sha256": true
+      }
+    ],
+    "snapshot": null,
+    "parser": "pmos.adapters.jilin.decode",
+    "decoder_contract": {
+      "kind": "json",
+      "response_period_fields": [
+        "date"
+      ],
+      "response_period_format": "iso_day",
+      "shape": "mybatis_page",
+      "status_field": "code",
+      "success_statuses": [
+        0,
+        "0",
+        200,
+        "200"
+      ],
+      "required_row_fields": [
+        "date",
+        "name",
+        "value"
+      ],
+      "allow_null_empty_list": false,
+      "allow_zero_reported_pages": false,
+      "nonempty_schema_observed": true
+    },
+    "reused_parser": "jilin.mybatis",
+    "reuse_reason": "山西/冀北原解析器要求 data.list；吉林现货实际为 data.records/current/size，需显式容器适配。",
+    "period_start_basis": "verified_nonempty_at_requested_window_start",
+    "requested_window_start": "2026-01-01",
+    "earliest_nonempty_verified": true,
+    "scope_strategy": "native_default_verified_union",
+    "options_from_native_component": true,
+    "native_filter_request_binding": {
+      "filter_1": "point"
+    },
+    "native_filter_default_absent": true,
+    "real_option_values_in_git": false,
+    "all_options_verified": true,
+    "download_candidates_only": false,
+    "attachment_runtime_implemented": null,
+    "cost_estimate": {
+      "basis": "constant_sample_density_scenario_not_annual_observation",
+      "sample_total_rows": 96,
+      "default_page_requests": 3240,
+      "deduplicated_requests": 3240,
+      "spacing_seconds": 3239,
+      "spacing_days": 0.03749,
+      "max_native_page_size_scenario_requests": 324,
+      "max_page_scenario_proven": false,
+      "attachment_references_updated_in_2026": null,
+      "attachments_download_cost": null
+    },
+    "ui_headers": [
+      "序号",
+      "系统名称",
+      "日期",
+      "时段",
+      "总出力预测"
+    ],
+    "lifecycle": {
+      "official_attempt_id": 73,
+      "sampled": true,
+      "verified": false,
+      "reason": "official_sample_gate_closed_offline_replay_is_not_an_attempt"
+    },
+    "pending": [
+      "official_attempt_gate_closed",
+      "date_change_vs_query_event_single_request_binding_pending",
+      "complete_cross_page_runtime_binding_pending",
+      "runtime_native_glue_online_verification_pending"
+    ],
+    "formal_cli_decoder_routing": "pending_common_owner_review_no_public_code_changed",
+    "runtime_reviewed": false,
+    "runtime_review_reason": "offline_specs_and_synthetic_glue_only_no_official_online_attempt",
+    "filter_coverage_sha256": "419a8f00cb7cc52dc87af945f6a3a1f960f0db4f4c1fd3a300cbf42e48e7d9d2"
+  },
+  "history": [
+    {
+      "at": "2026-11-20T16:11:51.584750+08:00",
+      "event": "candidate_from_saved_jl1_evidence",
+      "batch": "JL2-B03",
+      "original_count": 3,
+      "new_business_requests": 0,
+      "official_attempt_id": null,
+      "state_reason": "candidate_until_official_attempt_and_boundaries_pass"
+    },
+    {
+      "at": "2026-11-20T16:11:55.966192+08:00",
+      "event": "offline_original_replay",
+      "batch": "JL2-B03",
+      "official_attempt_id": null,
+      "website_requests": 0,
+      "receipt_sha256": "393c501efa9ec01793fec959bcf2fec71e7c714f3c309a3b01647a4c4c16c7ce",
+      "decoded_originals": 3,
+      "rejected_originals": 0,
+      "raw_sha256": [
+        "292b2bbf14a5cab36f8047624da73fa21c537690d584bef2a6048b274ed6e045",
+        "d3bfdb8272223089cfd8c696645d69357a9b20b6e717dff3bbdde904abb2e4e0",
+        "3cda8fb28ffd74b30daa55a532ddd49cff1bcb35b396a35e71b89baee6b652f0"
+      ],
+      "parsed_sha256": [
+        "5af7527942bafc1ff530bac1083d47c0b6ec24c8a212f37986cc99c6fd932a3b",
+        "e60af4ace8cd2a568eea9bbb903addc00fb252c0f6711105ba0b5db46195d5c6",
+        "c59b9ac0c0dc253b79192b68d3f4eb98da07cdad3370a2d5ebc6117609871108"
+      ],
+      "source_fields_preserved": true,
+      "matching_saved_tables": 3,
+      "mismatching_row_counts": 0,
+      "table_comparisons": [
+        {
+          "source_sha256": "292b2bbf14a5cab36f8047624da73fa21c537690d584bef2a6048b274ed6e045",
+          "snapshot_sha256": "02f6efdba4d7dea43e841f699f32af235d973ae578bc4d89ebf5f5255ff9c2a8",
+          "source_rows": 10,
+          "visible_data_rows": 10,
+          "row_count_match": true,
+          "mapped_columns": 3,
+          "matching_rows": 10,
+          "first_row_match": true,
+          "last_row_match": true,
+          "all_mapped_values_match": true,
+          "unmapped_columns": 2,
+          "semantic_acceptance_complete": false
+        },
+        {
+          "source_sha256": "d3bfdb8272223089cfd8c696645d69357a9b20b6e717dff3bbdde904abb2e4e0",
+          "snapshot_sha256": "3231fe3d67fff544568f204dbcb2617931a5dbe46a9dc1ddd8a5aaadf8e9d8e8",
+          "source_rows": 10,
+          "visible_data_rows": 10,
+          "row_count_match": true,
+          "mapped_columns": 3,
+          "matching_rows": 10,
+          "first_row_match": true,
+          "last_row_match": true,
+          "all_mapped_values_match": true,
+          "unmapped_columns": 2,
+          "semantic_acceptance_complete": false
+        },
+        {
+          "source_sha256": "3cda8fb28ffd74b30daa55a532ddd49cff1bcb35b396a35e71b89baee6b652f0",
+          "snapshot_sha256": "fd1c21f5b25122ee768f60d7872f5d8e9a65adc7eeb5cf067accdedc275acc2f",
+          "source_rows": 6,
+          "visible_data_rows": 6,
+          "row_count_match": true,
+          "mapped_columns": 3,
+          "matching_rows": 6,
+          "first_row_match": true,
+          "last_row_match": true,
+          "all_mapped_values_match": true,
+          "unmapped_columns": 2,
+          "semantic_acceptance_complete": false
+        }
+      ],
+      "screenshots": [
+        {
+          "kind": "full",
+          "sha256": "a8b1f3b7365932d19db3e791a9bc38d35b8ce914a629d38dc254bd9ae8d95415",
+          "hash_match": true
+        },
+        {
+          "kind": "area",
+          "sha256": "4279bef30f94691217e76c1dcc2195ef98d6e4630ada1c32309fc617972e13b9",
+          "hash_match": true
+        }
+      ],
+      "unit_state": "original_ui_headers_retained_no_unit_inference",
+      "sum_state": "per_field_arithmetic_in_private_audit_not_semantic_total_acceptance",
+      "null_zero_state": "original_fields_and_missing_keys_preserved",
+      "boundaries": "offline_saved_evidence_only_online_pending",
+      "lifecycle_status": "candidate"
+    },
+    {
+      "at": "2026-11-20T10:53:55.518+00:00",
+      "event": "jl2b_observe_gate_boundaries",
+      "business_requests": 7,
+      "approval": "同意吉林写代码阶段补抽样证据，每个指标不超过10个业务请求，合计不超过1500",
+      "official_attempt_id": null,
+      "status": "candidate",
+      "options": {
+        "file": "evidence/jl2b_20261120/options/JL247/2026-11-20T105318734+0000.json",
+        "sha256": "694b2b64be99ca3fa375b4dedab4c3c9b8d8918cfe3f6f853e438b02e8e72b6f",
+        "buttons": [
+          "查询"
+        ],
+        "page_sizes": [
+          [
+            10,
+            50,
+            100,
+            200
+          ]
+        ],
+        "option_controls": [
+          {
+            "count": 96
+          }
+        ]
+      },
+      "earliest_nonempty_proofs": [
+        {
+          "date": "2026-01-01",
+          "sha256": "69e161ad9bd36f11139a939daa231b398cde7045538812b445f2a872c693d18d",
+          "total": 96,
+          "basis": "raw_period_echo"
+        },
+        {
+          "date": "2026-10-01",
+          "sha256": "5a3047d7f67c057c6dfaaf29b7e2951346d9fea76181df3ec8fbef79d9bfc447",
+          "total": 96,
+          "basis": "raw_period_echo"
+        }
+      ],
+      "period_observations": [
+        {
+          "date": "2026-01-01",
+          "sha256": "69e161ad9bd36f11139a939daa231b398cde7045538812b445f2a872c693d18d",
+          "total": 96,
+          "basis": "raw_period_echo",
+          "result": "positive"
+        },
+        {
+          "date": "2026-10-01",
+          "sha256": "5a3047d7f67c057c6dfaaf29b7e2951346d9fea76181df3ec8fbef79d9bfc447",
+          "total": 96,
+          "basis": "raw_period_echo",
+          "result": "positive"
+        }
+      ],
+      "observations": [
+        {
+          "purpose": "opened",
+          "selected_dates": [
+            "2026-11-20"
+          ],
+          "source_sha256": "292b2bbf14a5cab36f8047624da73fa21c537690d584bef2a6048b274ed6e045",
+          "source_rows": 10,
+          "source_total": 96,
+          "source_page": 1,
+          "source_page_size": 10,
+          "snapshot": {
+            "file": "evidence/jl2b_20261120/results/JL247/2026-11-20T105316491+0000-opened/snapshot.json",
+            "sha256": "125f9a1e70b3bb479befce01c05544a3b4575e8d335d4481373fba04bff3e16d"
+          },
+          "screenshots": [
+            {
+              "kind": "result_full",
+              "file": "evidence/jl2b_20261120/results/JL247/2026-11-20T105316491+0000-opened/result_full.png",
+              "sha256": "edf4e515d2b9af7389ea3c81e2c32502c6c0b84141395fd931169d588445ad93",
+              "hash_match": true,
+              "registered": true
+            },
+            {
+              "kind": "result_area",
+              "file": "evidence/jl2b_20261120/results/JL247/2026-11-20T105316491+0000-opened/result_area.png",
+              "sha256": "4279bef30f94691217e76c1dcc2195ef98d6e4630ada1c32309fc617972e13b9",
+              "hash_match": true,
+              "registered": true
+            }
+          ],
+          "table_counts": [
+            10
+          ],
+          "action": {
+            "_line": 8154,
+            "at": "2026-11-20T10:53:07.730+00:00"
+          },
+          "request": {
+            "at": "2026-11-20T10:53:09.138+00:00",
+            "sequence": 2,
+            "method": "POST",
+            "line": 8164,
+            "response_at": "2026-11-20T10:53:09.390+00:00",
+            "response_line": 8166,
+            "snapshot_line": 8165,
+            "elapsed_seconds": 0.252
+          },
+          "verification": {
+            "fresh": true,
+            "screenshot_pair": true,
+            "snapshot_hash_match": true,
+            "rows_match": true,
+            "mapped_values": true,
+            "mapped_columns": 3,
+            "matching_rows": 10,
+            "pagination_match": true,
+            "pagination_basis": "ui_total_and_size",
+            "bound": true,
+            "date": null,
+            "date_basis": null,
+            "ui_date_positive": false,
+            "display_normalization": null,
+            "last_page": false,
+            "nondefault": false,
+            "capacity": 10,
+            "reasons": [],
+            "spec_bound": true
+          }
+        },
+        {
+          "purpose": "native-options",
+          "selected_dates": [
+            "2026-11-20"
+          ],
+          "source_sha256": null,
+          "source_rows": null,
+          "source_total": null,
+          "source_page": null,
+          "source_page_size": null,
+          "snapshot": {
+            "file": "evidence/jl2b_20261120/results/JL247/2026-11-20T105318806+0000-native-options/snapshot.json",
+            "sha256": "9b7b6bf8ae676605c36d6fa75f2c74b0224132019540c330712415a368302d39"
+          },
+          "screenshots": [
+            {
+              "kind": "result_full",
+              "file": "evidence/jl2b_20261120/results/JL247/2026-11-20T105318806+0000-native-options/result_full.png",
+              "sha256": "27650e1f4d78b359490459c84b2cfd88af7fd466ddc0667f0226f1a05b3a0ae6",
+              "hash_match": true,
+              "registered": true
+            },
+            {
+              "kind": "result_area",
+              "file": "evidence/jl2b_20261120/results/JL247/2026-11-20T105318806+0000-native-options/result_area.png",
+              "sha256": "26b2e3e2c36f95adc6c3e7903ffa3b94e88bd1b333ec9a00e6c7006572371e42",
+              "hash_match": true,
+              "registered": true
+            }
+          ],
+          "table_counts": [
+            10
+          ],
+          "action": null,
+          "request": null,
+          "verification": {
+            "fresh": false,
+            "screenshot_pair": true,
+            "snapshot_hash_match": true,
+            "rows_match": false,
+            "mapped_values": false,
+            "mapped_columns": 0,
+            "matching_rows": null,
+            "pagination_match": false,
+            "pagination_basis": null,
+            "bound": false,
+            "date": null,
+            "date_basis": null,
+            "ui_date_positive": false,
+            "display_normalization": null,
+            "last_page": false,
+            "nondefault": false,
+            "capacity": null,
+            "reasons": [],
+            "spec_bound": false
+          }
+        },
+        {
+          "purpose": "date-2026-01-01",
+          "selected_dates": [
+            "2026-01-01"
+          ],
+          "source_sha256": "69e161ad9bd36f11139a939daa231b398cde7045538812b445f2a872c693d18d",
+          "source_rows": 10,
+          "source_total": 96,
+          "source_page": 1,
+          "source_page_size": 10,
+          "snapshot": {
+            "file": "evidence/jl2b_20261120/results/JL247/2026-11-20T105327637+0000-date-2026-01-01/snapshot.json",
+            "sha256": "9247dfad871b15ee9e73daa838474fd77aa6a4f1787bd4cf1a68765b5a793ea4"
+          },
+          "screenshots": [
+            {
+              "kind": "result_full",
+              "file": "evidence/jl2b_20261120/results/JL247/2026-11-20T105327637+0000-date-2026-01-01/result_full.png",
+              "sha256": "88c46db92b58a0986553beadbecad1a6731b08702d00cbc2eebc0470cc965aef",
+              "hash_match": true,
+              "registered": true
+            },
+            {
+              "kind": "result_area",
+              "file": "evidence/jl2b_20261120/results/JL247/2026-11-20T105327637+0000-date-2026-01-01/result_area.png",
+              "sha256": "2526de4e6b3b4f2156bf9624c2999404f9557c52ed6afc49a556f1ff1cf0c8f7",
+              "hash_match": true,
+              "registered": true
+            }
+          ],
+          "table_counts": [
+            10
+          ],
+          "action": {
+            "_line": 8170,
+            "at": "2026-11-20T10:53:19.516+00:00",
+            "action": "date",
+            "date": "2026-01-01"
+          },
+          "request": {
+            "at": "2026-11-20T10:53:20.283+00:00",
+            "sequence": 3,
+            "method": "POST",
+            "line": 8171,
+            "response_at": "2026-11-20T10:53:20.578+00:00",
+            "response_line": 8173,
+            "snapshot_line": 8172,
+            "elapsed_seconds": 0.295
+          },
+          "verification": {
+            "fresh": true,
+            "screenshot_pair": true,
+            "snapshot_hash_match": true,
+            "rows_match": true,
+            "mapped_values": true,
+            "mapped_columns": 3,
+            "matching_rows": 10,
+            "pagination_match": true,
+            "pagination_basis": "ui_total_and_size",
+            "bound": true,
+            "date": "positive",
+            "date_basis": "raw_period_echo",
+            "ui_date_positive": false,
+            "display_normalization": null,
+            "last_page": false,
+            "nondefault": false,
+            "capacity": 10,
+            "reasons": [],
+            "spec_bound": true
+          }
+        },
+        {
+          "purpose": "date-2026-10-01",
+          "selected_dates": [
+            "2026-10-01"
+          ],
+          "source_sha256": "5a3047d7f67c057c6dfaaf29b7e2951346d9fea76181df3ec8fbef79d9bfc447",
+          "source_rows": 10,
+          "source_total": 96,
+          "source_page": 1,
+          "source_page_size": 10,
+          "snapshot": {
+            "file": "evidence/jl2b_20261120/results/JL247/2026-11-20T105336356+0000-date-2026-10-01/snapshot.json",
+            "sha256": "a436636651374465a7a7874e679f48635bbe354386e92dc54c937ef724881c50"
+          },
+          "screenshots": [
+            {
+              "kind": "result_full",
+              "file": "evidence/jl2b_20261120/results/JL247/2026-11-20T105336356+0000-date-2026-10-01/result_full.png",
+              "sha256": "6542cdbb9589e5afd989df1846424c5065261a41fb8b6806e2a870e307fc46d3",
+              "hash_match": true,
+              "registered": true
+            },
+            {
+              "kind": "result_area",
+              "file": "evidence/jl2b_20261120/results/JL247/2026-11-20T105336356+0000-date-2026-10-01/result_area.png",
+              "sha256": "b0f51bcf825a2da6bd826de4fa5fc13201cbbf9f520164b1a6871d1ad35505de",
+              "hash_match": true,
+              "registered": true
+            }
+          ],
+          "table_counts": [
+            10
+          ],
+          "action": {
+            "_line": 8175,
+            "at": "2026-11-20T10:53:28.302+00:00",
+            "action": "date",
+            "date": "2026-10-01"
+          },
+          "request": {
+            "at": "2026-11-20T10:53:29.031+00:00",
+            "sequence": 4,
+            "method": "POST",
+            "line": 8176,
+            "response_at": "2026-11-20T10:53:29.298+00:00",
+            "response_line": 8178,
+            "snapshot_line": 8177,
+            "elapsed_seconds": 0.267
+          },
+          "verification": {
+            "fresh": true,
+            "screenshot_pair": true,
+            "snapshot_hash_match": true,
+            "rows_match": true,
+            "mapped_values": true,
+            "mapped_columns": 3,
+            "matching_rows": 10,
+            "pagination_match": true,
+            "pagination_basis": "ui_total_and_size",
+            "bound": true,
+            "date": "positive",
+            "date_basis": "raw_period_echo",
+            "ui_date_positive": false,
+            "display_normalization": null,
+            "last_page": false,
+            "nondefault": false,
+            "capacity": 10,
+            "reasons": [],
+            "spec_bound": true
+          }
+        },
+        {
+          "purpose": "last-page",
+          "selected_dates": [
+            "2026-10-01"
+          ],
+          "source_sha256": "8b57bc5c2d8e5ee31024fc8f1b8e40c14bc32a8ac41e7d94d6a8e34ce147bcbb",
+          "source_rows": 6,
+          "source_total": 96,
+          "source_page": 10,
+          "source_page_size": 10,
+          "snapshot": {
+            "file": "evidence/jl2b_20261120/results/JL247/2026-11-20T105344563+0000-last-page/snapshot.json",
+            "sha256": "16f5df59a9db65acee987f55da7395360dfd12574365a6bc652104218f3beacc"
+          },
+          "screenshots": [
+            {
+              "kind": "result_full",
+              "file": "evidence/jl2b_20261120/results/JL247/2026-11-20T105344563+0000-last-page/result_full.png",
+              "sha256": "416c5a1250d1248a014c108bd888ecade22da4a99e640b7a71b9fede28866ee4",
+              "hash_match": true,
+              "registered": true
+            },
+            {
+              "kind": "result_area",
+              "file": "evidence/jl2b_20261120/results/JL247/2026-11-20T105344563+0000-last-page/result_area.png",
+              "sha256": "db926b7a9976b50291311121a8e1a8d7ae795047583b6ba84680b1cdb5e3ab59",
+              "hash_match": true,
+              "registered": true
+            }
+          ],
+          "table_counts": [
+            6
+          ],
+          "action": {
+            "_line": 8180,
+            "at": "2026-11-20T10:53:37.111+00:00",
+            "action": "last_page",
+            "page": "10"
+          },
+          "request": {
+            "at": "2026-11-20T10:53:37.243+00:00",
+            "sequence": 5,
+            "method": "POST",
+            "line": 8181,
+            "response_at": "2026-11-20T10:53:37.509+00:00",
+            "response_line": 8183,
+            "snapshot_line": 8182,
+            "elapsed_seconds": 0.266
+          },
+          "verification": {
+            "fresh": true,
+            "screenshot_pair": true,
+            "snapshot_hash_match": true,
+            "rows_match": true,
+            "mapped_values": true,
+            "mapped_columns": 3,
+            "matching_rows": 6,
+            "pagination_match": true,
+            "pagination_basis": "ui_total_and_size",
+            "bound": true,
+            "date": null,
+            "date_basis": null,
+            "ui_date_positive": false,
+            "display_normalization": null,
+            "last_page": true,
+            "nondefault": false,
+            "capacity": null,
+            "reasons": [],
+            "spec_bound": true
+          }
+        },
+        {
+          "purpose": "nondefault",
+          "selected_dates": [
+            "2026-10-01"
+          ],
+          "source_sha256": "589993de7577dee7039771d651ce1f09274f728bdf36487b0a2ee5c571ca9091",
+          "source_rows": 1,
+          "source_total": 1,
+          "source_page": 1,
+          "source_page_size": 10,
+          "snapshot": {
+            "file": "evidence/jl2b_20261120/results/JL247/2026-11-20T105355518+0000-nondefault/snapshot.json",
+            "sha256": "aca7967f80e4ef983c9697302a93543f59c3b73d5a31ff50e09886c05db8c9b4"
+          },
+          "screenshots": [
+            {
+              "kind": "result_full",
+              "file": "evidence/jl2b_20261120/results/JL247/2026-11-20T105355518+0000-nondefault/result_full.png",
+              "sha256": "3a573f06b662fc0eb36c7156b06912eddf5a2e988d51aba63ad72d95454678ee",
+              "hash_match": true,
+              "registered": true
+            },
+            {
+              "kind": "result_area",
+              "file": "evidence/jl2b_20261120/results/JL247/2026-11-20T105355518+0000-nondefault/result_area.png",
+              "sha256": "cb33ddd9172430f25ab002880da9403ea2ec7120ae4be57d53e507a39cc28bc8",
+              "hash_match": true,
+              "registered": true
+            }
+          ],
+          "table_counts": [
+            1
+          ],
+          "action": {
+            "_line": 8185,
+            "at": "2026-11-20T10:53:45.466+00:00",
+            "action": "nondefault_scope"
+          },
+          "request": {
+            "at": "2026-11-20T10:53:47.567+00:00",
+            "sequence": 7,
+            "method": "POST",
+            "line": 8189,
+            "response_at": "2026-11-20T10:53:47.894+00:00",
+            "response_line": 8191,
+            "snapshot_line": 8190,
+            "elapsed_seconds": 0.327
+          },
+          "verification": {
+            "fresh": true,
+            "screenshot_pair": true,
+            "snapshot_hash_match": true,
+            "rows_match": true,
+            "mapped_values": true,
+            "mapped_columns": 3,
+            "matching_rows": 1,
+            "pagination_match": true,
+            "pagination_basis": "ui_total_and_size",
+            "bound": true,
+            "date": null,
+            "date_basis": null,
+            "ui_date_positive": false,
+            "display_normalization": null,
+            "last_page": false,
+            "nondefault": false,
+            "capacity": null,
+            "reasons": [
+              "exact_option_echo_unproved"
+            ],
+            "spec_bound": true
+          }
+        }
+      ],
+      "lifecycle_reason": "ObserveGate supplementation is not official sample attempt; native runtime remains unverified"
+    },
+    {
+      "at": "2026-11-21T01:36:08+08:00",
+      "coverage": "selected_page_only",
+      "event": "sample_ok",
+      "identity_key": "9e8620218bcabf195a74b22242eac1d5cbcb2a0ca93a43375da8b5509573ce07",
+      "official_attempt_id": 73,
+      "page": 1,
+      "period": "2026-01-01",
+      "result": "saved",
+      "sha256": "a574328e9d7216bb4530acef4b21ca7987f62058fbcecbd96083bca5edf859a5"
+    },
+    {
+      "at": "2026-11-21T01:55:26+08:00",
+      "coverage": "selected_page_only",
+      "event": "sample_ok",
+      "identity_key": "b5f0821a8397c15bfa1dbc6a15d46739e4d3631dc7e337fdaba097478c4843c1",
+      "official_attempt_id": 95,
+      "page": 1,
+      "period": "2026-11-20",
+      "result": "saved",
+      "sha256": "a4b2c0aa26ed89b5f3204c08bcdccb1a1e04dc623ec5bbde7ac4bf016dbb8d23"
+    },
+    {
+      "at": "2026-11-22T22:20:48+08:00",
+      "event": "enabled"
+    }
+  ]
+}

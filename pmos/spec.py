@@ -41,6 +41,16 @@ class SpecError(ValueError):
     pass
 
 
+def reviewed_component_timeout(request: dict) -> float | None:
+    """Validate an explicit main-query limit for the sampling/production gates."""
+    if "timeout" not in request:
+        return None
+    value = request["timeout"]
+    if type(value) not in (int, float) or not 10 <= value <= 180:
+        raise SpecError("reviewed_component_timeout_invalid")
+    return value
+
+
 def _placeholders(value: Any) -> set[str]:
     found: set[str] = set()
     if isinstance(value, str):

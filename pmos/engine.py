@@ -130,9 +130,40 @@ class Result:
     parsed: object | None = None
 
 
+def collection_page_scope(scope, page):
+    return f"{scope}.p{page:04d}" if scope else f"p{page:04d}"
+
+
+def store_collection_result(archive, spec, period, scope, values, result, *, page=None, count=None, **receipt):
+    """Write a verified response to the same archive slot for live collection and offline acceptance."""
+    if page is None:
+        metadata = {"http_status": result.response.status, "business_status": result.outcome.business_status}
+        extension = result.outcome.extension
+    else:
+        scope = collection_page_scope(scope, page)
+        metadata = {"page": page, "records": count}
+        extension = ".json"
+    result.record = archive.store(spec.id, period, result.response.body, extension, scope=scope,
+                                  **metadata, **({"scope_values": values} if values else {}), **receipt)
+    return result.record
+
+
+def settle_collection_task(ledger, spec, period, scope, result, *, cursor=None, empty_reason=None):
+    """Confirm one task after its original (or every nonempty page) is durable."""
+    if cursor is not None and cursor["records"]:
+        reason = f"pages={len(cursor['pages'])},records={cursor['records']}"
+        if spec.documents is not None:
+            reason += f",new_files={cursor.get('new_items', 0)}"
+        ledger.settle_task(spec.id, period, "saved", scope=scope, sha256=cursor["pages"][-1]["sha256"], reason=reason)
+    elif cursor is None and result.outcome.result == "saved":
+        ledger.settle_task(spec.id, period, "saved", scope=scope, sha256=result.record["sha256"])
+    else:
+        ledger.settle_task(spec.id, period, "empty", scope=scope, reason=empty_reason or "verified_empty_response")
+
+
 class Engine:
     def __init__(self, province: Province, transport, check_session=None, *, instance=None,
-                 clock=time.time, decode_response=None, account_alias="offline-default"):
+                 clock=time.time, decode_response=None, account_alias="offline-default", watch_mode=False):
         self.province = province
         self.policy = province.policy
         self.transport = transport
@@ -149,18 +180,19 @@ class Engine:
         self._network_streak = 0
         self.decode_response = decode_response
         self.account_alias = account_alias
+        self.watch_mode = bool(watch_mode)
         self.instance = instance or province.instance()
         validate_ledger_path(self.instance / "ledger.sqlite3")
         self.state = StateStore(self.instance / "state")
         # Options found on the page since the specs were written (_discover_options).
         self.province.extra_scopes = self.state.read("discovered_options", {}) or {}
         self.ledger = Ledger(self.instance / "ledger.sqlite3", clock)
-        self.archive = Archive(self.instance / "original", province.id)
-        self.samples = Archive(self.instance / "samples", province.id)
-        self.responses = Archive(self.instance / "responses", province.id)
+        self.archive = Archive(self.instance / "original", province.id, create=not self.watch_mode)
+        self.samples = Archive(self.instance / "samples", province.id, create=not self.watch_mode)
+        self.responses = Archive(self.instance / "responses", province.id, create=not self.watch_mode)
         # An answer goes to responses/ first (crash review), then to original/: one file, two names.
         self.archive.link_from = self.responses
-        self.quarantine = Archive(self.instance / "quarantine", province.id)
+        self.quarantine = Archive(self.instance / "quarantine", province.id, create=not self.watch_mode)
         self.serial = asyncio.Lock()
         self._lock_fd: int | None = None
         self._seeded_on = None
@@ -194,10 +226,11 @@ class Engine:
 
     async def request(self, kind: str, request: dict, response_spec: dict, *,
                       dataset: str | None = None, period: str | None = None, scope: str = "", identity=None,
-                      lane: str | None = None) -> Result:
+                      lane: str | None = None, sampling_recheck=None, day_recollect=None, jilin_retry_after=None,
+                      jilin_empty_recheck=None, response_decoder=None) -> Result:
         """Send one request if spacing allows; the attempt is durable before sending."""
         async with self.serial:
-            if kind == "watch":
+            if kind == "watch" and not getattr(self, "watch_mode", False):
                 from .publication_watch import assert_grant
                 assert_grant(self, dataset, period, scope)
             blocker = self.ledger.dispatch_blocker()
@@ -216,7 +249,10 @@ class Engine:
                 if (identity.province != self.province.id or identity.dataset != dataset
                         or identity.account_alias != self.account_alias):
                     raise Fault("business_identity_context_mismatch", "local")
-                if kind in ("collect", "sample") and self.ledger.consumed_identity(identity.key):
+                # The production recheck's exact tombstone and one-use reservation are checked in Ledger.begin.
+                if (kind in ("collect", "sample") and sampling_recheck is None and day_recollect is None and jilin_retry_after is None
+                        and jilin_empty_recheck is None
+                        and self.ledger.consumed_identity(identity.key)):
                     raise Fault("consumed_identity_requires_review", "unknown")
                 if kind in ("collect", "sample") and identity.file_key and self.ledger.consumed_file(identity.file_key):
                     raise Fault("consumed_file_requires_review", "unknown")
@@ -241,8 +277,10 @@ class Engine:
                 if bad:
                     raise Fault('previous_failure_preserved', 'local', unsent=True)
             # Only a collect or a sample consumes an identity; a Shanxi watch only observes (r43).
-            if kind in ("collect", "sample") and dataset is not None and period is not None and scope != PRIME_SCOPE:
-                if self.ledger.consumed(dataset, period, scope):
+            if (kind in ("collect", "sample") and dataset is not None and period is not None and scope != PRIME_SCOPE
+                    and day_recollect is None and jilin_retry_after is None and jilin_empty_recheck is None):
+                if (self.ledger.consumed(dataset, period, scope)
+                        and not self._reviewed_scope_retry(kind, dataset, period, scope, identity)):
                     raise Fault("consumed_identity_requires_review", "unknown")
             if self.spacing_wait(kind, lane) > 0:
                 raise Fault("spacing_not_elapsed", "local")
@@ -260,10 +298,19 @@ class Engine:
                     # Not sent, nothing consumed: the dataset waits for review.
                     raise Fault("preflight_deferred:" + fault.code, "local") from None
                 request = {**request, "_preflighted": True}
-            attempt = self.ledger.begin(kind, dataset, period, scope, identity=identity, watch_authorized=(kind == "watch"))
+            purpose = {} if sampling_recheck is None else {"sampling_recheck": sampling_recheck}
+            if day_recollect is not None:
+                purpose["day_recollect"] = day_recollect
+            if jilin_retry_after is not None:
+                purpose["jilin_retry_after"] = jilin_retry_after
+            if jilin_empty_recheck is not None:
+                purpose["jilin_empty_recheck"] = jilin_empty_recheck
+            attempt = self.ledger.begin(kind, dataset, period, scope, identity=identity, watch_authorized=(kind == "watch"),
+                                        **purpose)
             try:
                 response = await self.transport.send({"timeout": self.policy.request_timeout_seconds, **request,
-                                                      "_pmos_attempt": attempt})
+                                                      "_pmos_attempt": attempt,
+                                                      **({"_pmos_sampling_recheck": sampling_recheck} if sampling_recheck is not None else {})})
             except Fault as fault:
                 if (request.get("transport") == "ui" and fault.category == "local" and fault.code not in PAGE_ANSWERED_CODES
                         # A dropdown that lists others, only not this option (an old one): the page works
@@ -277,11 +324,12 @@ class Engine:
                 else:
                     # A report's stage refused the site's answer inside the transport (Liaoning r20 2026-11-02 00:29:
                     # the row said nothing and the answer was gone): the same record as a refusal in evaluate.
-                    if fault.category == "site_data" and fault.body:
+                    if kind != "watch" and fault.category == "site_data" and fault.body:
                         self.quarantine.store(dataset or "response", period or "undated", fault.body,
                                               ".bin", scope=f"attempt_{attempt}", reason=fault.code)
                     self.ledger.finish(attempt, "unknown" if fault.category == "network" else "failed",
                                        http_status=fault.http_status if fault.category == "site_data" else None,
+                                       business_status=fault.business_status if fault.code == "site_service_unavailable" else None,
                                        reason=fault.code)
                 raise
             except DriverLost:
@@ -317,30 +365,33 @@ class Engine:
                     purpose="disclosure_observation", identity_key=identity.key, http_status=response.status)
             try:
                 outcome = evaluate(response_spec, response)
-                parsed = self.decode_response(response.body) if self.decode_response and kind != "observe" else None
+                decoder = response_decoder if response_decoder is not None else self.decode_response
+                parsed = decoder(response.body) if decoder is not None and kind != "observe" else None
             except Fault as fault:
                 # Keep what the site answered for review, whatever the category
                 # (a non-JSON page of a large listing was otherwise lost: Shanxi
                 # node prices 2026-11-01, json_expected on random pages), and every probe's answer.
-                if response.body and (fault.category == "site_data" or kind == "probe"
+                if response.body and kind != "watch" and (fault.category == "site_data" or kind == "probe"
                                       or len(response.body) <= QUARANTINE_MAX_BYTES):
                     self.quarantine.store(dataset or "response", period or "undated", response.body,
                                           ".bin", scope=f"attempt_{attempt}", reason=fault.code)
                 self.ledger.finish(attempt, "failed", http_status=response.status,
                                    business_status=fault.business_status, reason=fault.code)
                 raise
-            if kind in BUDGET_KINDS and response.body:
+            if kind in BUDGET_KINDS and kind != "watch" and response.body:
                 # A crash before task confirmation can be reviewed offline.
-                self.responses.store(dataset or "response", period or "undated", response.body,
-                                     outcome.extension if outcome.extension != ".parts" else ".bin",
-                                     scope=f"attempt_{attempt}", outcome=outcome.result)
-            elif kind in BUDGET_KINDS and response.parts:
+                self._spool_response(dataset, period, scope, attempt, response, outcome, day_recollect)
+            elif kind in BUDGET_KINDS and kind != "watch" and response.parts:
                 for number, (part, part_outcome) in enumerate(zip(response.parts, outcome.detail["parts"]), 1):
                     self.responses.store(dataset or "response", period or "undated", part.body,
                                          part_outcome.extension, scope=f"attempt_{attempt}.{number}")
             self._network_streak = 0
+            reason = None
+            if sampling_recheck is not None:
+                from .production_recheck import EMPTY, PURPOSE
+                reason = EMPTY if outcome.result == "empty" else PURPOSE
             self.ledger.finish(attempt, "empty" if outcome.result == "empty" else "success",
-                               http_status=response.status, business_status=outcome.business_status)
+                               http_status=response.status, business_status=outcome.business_status, reason=reason)
             self._network_streak = 0
             if request.get("transport") == "ui" and self.state.read("page_operation_failures"):
                 self.state.write("page_operation_failures", [])
@@ -351,6 +402,14 @@ class Engine:
                     **({"blocked_paths": ",".join(response.operation["blocked_paths"])}
                        if response.operation.get("blocked_paths") else {}))
             return Result(outcome, response, record=observation_raw, parsed=parsed)
+
+    def _reviewed_scope_retry(self, kind, dataset, period, scope, identity):
+        return False
+
+    def _spool_response(self, dataset, period, scope, attempt, response, outcome, day_recollect):
+        self.responses.store(dataset or "response", period or "undated", response.body,
+                             outcome.extension if outcome.extension != ".parts" else ".bin",
+                             scope=f"attempt_{attempt}", outcome=outcome.result)
 
     # -- collection -------------------------------------------------------
     def collection_specs(self) -> list[DatasetSpec]:
@@ -400,12 +459,12 @@ class Engine:
         # After a handoff only the seeded datasets grow (legacy_pending_only:
         # those an approved scope extension names); the legacy queue's pending
         # tasks were seeded at handoff.
-        seeded = set(handoff["seeded"])
+        seeded = self._seed_scope(handoff)
         # Extensions of a legacy_pending_only handoff skip what the legacy owner
         # completed; a spec_periods handoff seeds every period and lets each
         # task record its legacy_consumed skip.
         extension = handoff["seeding"] == "legacy_pending_only"
-        legacy = self.ledger.legacy_periods() if seeded and extension else {}
+        legacy = self._seed_legacy_periods() if seeded and extension else {}
         for spec in self.collection_specs():
             if period_options.enabled(spec):
                 continue
@@ -419,13 +478,22 @@ class Engine:
             # covers a native query's day too) is not seeded again; one with
             # unconsumed legacy rows is, and its consumed pages are skipped.
             # ``skip_legacy_periods`` (a changed page size): any legacy record skips it.
-            due = [p for p in spec.periods_to_collect(on=day)
+            due = [p for p in self._seed_periods(spec, day)
                    if p not in done or not (strict or (done[p][0] and not done[p][1]))]
             for key, _ in spec.scope_items():
                 self.ledger.seed(spec.id, due, key)
         self._roll_forward_options(seeded, day)
         self._queue_dictionaries(seeded, day)
         self._seeded_on = day
+
+    def _seed_scope(self, handoff):
+        return set(handoff["seeded"])
+
+    def _seed_legacy_periods(self):
+        return self.ledger.legacy_periods()
+
+    def _seed_periods(self, spec, day):
+        return spec.periods_to_collect(on=day)
 
     def _roll_forward_options(self, seeded: set, day) -> None:
         """Days after a per-option report's newest known one get its known options (Anhui, 2026-10-31).
@@ -547,6 +615,9 @@ class Engine:
             return None
         return row
 
+    def _next_pending_task(self, spec, oldest):
+        return self.ledger.next_task([spec.id], newest=spec.newest_due(), oldest=oldest)
+
     def _next_sendable(self, enabled: list[DatasetSpec]):
         """(task, missing templates): the first pending task that can be sent now.
 
@@ -564,7 +635,7 @@ class Engine:
         for spec, oldest, early in turns:
             task = (self.ledger.next_date_scoped_task(spec.id, newest=spec.newest_due(), oldest=oldest)
                     if period_options.enabled(spec) else
-                    self.ledger.next_task([spec.id], newest=spec.newest_due(), oldest=oldest))
+                    self._next_pending_task(spec, oldest))
             if self.policy.extra.get('preserve_failed_requests'):
                 # Shanxi r43: an item with a failed, unknown or unsettled attempt stays as it is, never asked again.
                 task = self.ledger.db.execute(
@@ -600,7 +671,9 @@ class Engine:
         reports only after ~150 date-only days; nothing else changes (lag,
         priming, bootstrap and every check run as in normal collection).
         """
-        first = [entry["dataset"] for entry in self.state.read("priority_datasets", []) or []]
+        available = {spec.id for spec in specs}
+        first = [entry["dataset"] for entry in self.state.read("priority_datasets", []) or []
+                 if entry.get("dataset") in available]
         if not first:
             return specs
         rank = {name: index for index, name in enumerate(first)}
@@ -625,23 +698,31 @@ class Engine:
         return sorted(spec.id for spec in enabled
                       if (newest := spec.newest_due()) and self.ledger.pending_after(spec.id, newest))
 
+    def _waiting_task_review(self, enabled):
+        return []
+
     def _grows_daily(self, enabled: list[DatasetSpec]) -> bool:
         handoff = self.ledger.handoff()
         if handoff is None:
             return False
-        seeded = set(handoff["seeded"])
+        seeded = self._seed_scope(handoff)
         return any(spec.id in seeded or spec.source.get("roll_forward_options") for spec in enabled)
 
     def dataset_holds(self) -> dict:
         holds = self.state.read("dataset_holds", {}) or {}
         now = self.clock()
-        expired = [name for name, hold in holds.items() if hold.get("until") is not None and hold["until"] <= now]
-        if expired:
-            # A preparation failure (nothing was sent) cools down and is tried again.
-            holds = {name: hold for name, hold in holds.items() if name not in expired}
-            self.state.write("dataset_holds", holds)
-            for name in expired:
-                self.state.event("dataset_hold_expired", dataset=name)
+        def expired(hold):
+            return hold.get("until") is not None and hold["until"] <= now
+
+        if not any(expired(hold) for hold in holds.values()):
+            return holds
+        # A preparation failure (nothing was sent) cools down and is tried again.
+        with self.state.edit_dataset_holds() as holds:
+            released = [name for name, hold in holds.items() if expired(hold)]
+            for name in released:
+                del holds[name]
+        for name in released:
+            self.state.event("dataset_hold_expired", dataset=name)
         return holds
 
     def _hold_unsent(self, dataset: str, code: str, detail: dict | None = None) -> None:
@@ -653,25 +734,23 @@ class Engine:
         in a row stays held for review. A sent but unknown request is never
         retried (that is not this path).
         """
-        streaks = self.state.read("unsent_streaks", {}) or {}
-        streak = streaks.get(dataset, 0) + 1
-        self.state.write("unsent_streaks", {**streaks, dataset: streak})
-        holds = self.state.read("dataset_holds", {}) or {}
-        if dataset in holds:
-            return
-        until = None if streak >= UNSENT_HOLDS_TO_STOP else self.clock() + UNSENT_COOLDOWN_SECONDS
-        holds[dataset] = {"reason": "unsent:" + code, "status": "paused", "at": time.strftime("%Y-%m-%dT%H:%M:%S"),
-                          **({"until": until} if until else {}), "streak": streak, **(detail or {})}
-        self.state.write("dataset_holds", holds)
+        with self.state.edit_dataset_holds() as holds:
+            streak = self.state.increment_unsent_streak(dataset)
+            if dataset in holds:
+                return
+            until = None if streak >= UNSENT_HOLDS_TO_STOP else self.clock() + UNSENT_COOLDOWN_SECONDS
+            holds[dataset] = {"reason": "unsent:" + code, "status": "paused", "at": time.strftime("%Y-%m-%dT%H:%M:%S"),
+                              **({"until": until} if until else {}), "streak": streak, **(detail or {})}
         self.state.event("dataset_held", dataset=dataset, reason="unsent:" + code, status="paused",
                          cooldown=until is not None, streak=streak, **(detail or {}))
 
     def hold_dataset(self, dataset: str, reason: str, status: str) -> None:
-        holds = self.dataset_holds()
-        if dataset not in holds:
+        self.dataset_holds()
+        with self.state.edit_dataset_holds() as holds:
+            if dataset in holds:
+                return
             holds[dataset] = {"reason": reason, "status": status, "at": time.strftime("%Y-%m-%dT%H:%M:%S")}
-            self.state.write("dataset_holds", holds)
-            self.state.event("dataset_held", dataset=dataset, reason=reason, status=status)
+        self.state.event("dataset_held", dataset=dataset, reason=reason, status=status)
 
     async def collect(self, spec: DatasetSpec, period: str, scope: str = "") -> Result:
         if spec.documents is not None and scope:
@@ -699,20 +778,15 @@ class Engine:
             # data fault, nothing consumed; the dataset cools down (_hold_unsent).
             raise
         if result.outcome.result == "saved":
-            result.record = self.archive.store(spec.id, period, result.response.body, result.outcome.extension,
-                                               scope=scope, http_status=result.response.status,
-                                               business_status=result.outcome.business_status,
-                                               **({"scope_values": values} if values else {}))
+            store_collection_result(self.archive, spec, period, scope, values, result)
             # Archived first; a record that does not echo this task's option is held for review.
             echo_mismatch(spec, values, result.response.body)
             whole_day_mismatch(spec, values, result.response.body)
-            self.ledger.settle_task(spec.id, period, "saved", scope=scope, sha256=result.record["sha256"])
+            settle_collection_task(self.ledger, spec, period, scope, result)
             self.state.write("empty_streaks", {**self.state.read("empty_streaks", {}), spec.id: 0})
-            streaks = self.state.read("unsent_streaks", {}) or {}
-            if streaks.get(spec.id):
-                self.state.write("unsent_streaks", {k: v for k, v in streaks.items() if k != spec.id})
+            self.state.clear_unsent_streaks((spec.id,))
         else:
-            self.ledger.settle_task(spec.id, period, "empty", scope=scope, reason="verified_empty_response")
+            settle_collection_task(self.ledger, spec, period, scope, result)
             if spec.scopes:
                 # A unit or node may legitimately have no rows; never pause the
                 # whole dataset because one scope was empty twice.
@@ -796,6 +870,7 @@ class Engine:
             cursor = {"dataset": spec.id, "period": period, "scope": scope, "page_size": self._period_page_size(spec, period),
                       "page": paging.first_page(spec.request["pagination"]), "pages": [], "records": 0, "new_items": 0}
             spec = self._sized(spec, cursor["page_size"])
+            self._start_page_task(spec, period, scope, cursor)
             # Pages the legacy owner completed are never asked again: resume after them.
             while self._skip_page(spec, period, scope, cursor["page"]):
                 cursor["page"] += 1
@@ -807,30 +882,23 @@ class Engine:
         request = paging.apply(spec.build(period, values), pagination, cursor["page"])
         if not self._ready(request):
             raise Fault("request_template_missing", "local")
-        attempt_scope = f"{scope}.p{cursor['page']:04d}" if scope else f"p{cursor['page']:04d}"
-        result = await self.request("collect", request, spec.response, dataset=spec.id, period=period, scope=attempt_scope,
-                                    identity=self.task_identity(spec, period, scope, page=cursor["page"]),
-                                    lane=spec.source.get("lane"))
+        attempt_scope = collection_page_scope(scope, cursor["page"])
+        result = await self._request_collection_page(spec, period, scope, attempt_scope, cursor, request)
         try:
-            count, done = paging.page_result(result.response.body, pagination, cursor["page"])
+            count, done = self._page_result(result, pagination, cursor)
         except paging.PagingError as exc:
             self.state.remove("page_cursor")
             raise Fault(str(exc), "site_data", http_status=result.response.status) from None
+        record = self._store_page(spec, period, scope, values, result, cursor, count)
         if count:
-            page_scope = f"{scope}.p{cursor['page']:04d}" if scope else f"p{cursor['page']:04d}"
-            record = self.archive.store(spec.id, period, result.response.body, ".json", scope=page_scope,
-                                        page=cursor["page"], records=count,
-                                        **({"scope_values": values} if values else {}))
             cursor["pages"].append({"page": cursor["page"], "sha256": record["sha256"], "records": count})
             cursor["records"] += count
-            result.record = record
             if spec.documents is not None and self._list_documents(spec, result.response.body, pagination, cursor):
                 done = True
         if not done:
             cursor["page"] += 1
             self.state.write("page_cursor", cursor)
             return result
-        self.state.remove("page_cursor")
         if spec.documents is not None or spec.period.get("daily"):
             self.ledger.supersede(spec.id, scope, period, "superseded_by_newer_listing")
         if spec.documents is not None:
@@ -838,15 +906,37 @@ class Engine:
             if spec.id not in complete:
                 # the first listing to reach the real end (early stops need one)
                 self.state.write("listing_complete", {**complete, spec.id: period})
-        if cursor["records"]:
-            reason = f"pages={len(cursor['pages'])},records={cursor['records']}"
-            if spec.documents is not None:
-                reason += f",new_files={cursor.get('new_items', 0)}"
-            self.ledger.settle_task(spec.id, period, "saved", scope=scope, sha256=cursor["pages"][-1]["sha256"],
-                                    reason=reason)
-        else:
-            self.ledger.settle_task(spec.id, period, "empty", scope=scope, reason="verified_empty_listing")
+        self._settle_page_task(spec, period, scope, result, cursor)
+        self.state.remove("page_cursor")
+        self._page_task_settled(spec)
         return result
+
+    def _start_page_task(self, spec, period, scope, cursor):
+        """Optional metadata for a new paginated task."""
+
+    def _store_page(self, spec, period, scope, values, result, cursor, count):
+        if count:
+            return store_collection_result(self.archive, spec, period, scope, values, result,
+                                           page=cursor["page"], count=count)
+
+    def _settle_page_task(self, spec, period, scope, result, cursor):
+        settle_collection_task(self.ledger, spec, period, scope, result, cursor=cursor,
+                               empty_reason=self._empty_listing_reason(cursor) if not cursor["records"] else None)
+
+    def _page_task_settled(self, spec):
+        """Hook after the last page and task settlement are durable."""
+
+    def _page_result(self, result, pagination, cursor):
+        from . import paging
+        return paging.page_result(result.response.body, pagination, cursor["page"])
+
+    def _empty_listing_reason(self, cursor):
+        return "verified_empty_listing"
+
+    async def _request_collection_page(self, spec, period, scope, attempt_scope, cursor, request):
+        return await self.request("collect", request, spec.response, dataset=spec.id, period=period, scope=attempt_scope,
+                                  identity=self.task_identity(spec, period, scope, page=cursor["page"]),
+                                  lane=spec.source.get("lane"))
 
     def _period_page_size(self, spec: DatasetSpec, period: str) -> int | None:
         """The spec's page size, unless the period was begun (by legacy or here) at another one.
@@ -1043,6 +1133,8 @@ class Engine:
         try:
             return await self.keep_session(lane=lane) or False
         except Fault as fault:
+            if self._deferred_request(fault) is not None:
+                return None
             if fault.code == "spacing_not_elapsed":
                 return False
             self.block(fault, decide(fault, "collect"))
@@ -1095,6 +1187,9 @@ class Engine:
         """
         ready = getattr(self.transport, "ready", None)
         return True if ready is None else bool(ready(request))
+
+    def _deferred_request(self, fault: Fault) -> float | None:
+        return None
 
     def _note_session_keeping(self, waiting: str | None) -> None:
         current = (self.state.read("status", {}) or {}).get("session_keeping_waiting")
@@ -1235,6 +1330,8 @@ class Engine:
                 elif waiting := self._waiting_publication(enabled):
                     # Days not yet published wait in the ledger: not complete either.
                     self._status("waiting_publication", datasets=waiting)
+                elif review := self._waiting_task_review(enabled):
+                    self._status("waiting_task_review", datasets=review)
                 elif reviews:
                     self._status("waiting_scope_review", scope_reviews=reviews)
                 elif self._grows_daily(enabled):
@@ -1304,6 +1401,8 @@ class Engine:
             self._status("collecting", last_dataset=spec.id, last_period=task["period"], last_scope=task["scope"])
             return 0.2
         except Fault as fault:
+            if (delay := self._deferred_request(fault)) is not None:
+                return delay
             if fault.code == "spacing_not_elapsed":
                 return 1
             current = task if "task" in locals() else None
@@ -1805,9 +1904,11 @@ class Engine:
             return self._lapse_needs_a_person("query_lapse_verify_failed", spec, cause=fault.code)
         self._query_answered(spec)
         reason = f"query_lapse_suspected:{lapse['service']}"
-        holds = self.dataset_holds()
-        released = [name for name, hold in holds.items() if hold["reason"] == reason]
-        self.state.write("dataset_holds", {k: v for k, v in holds.items() if k not in released})
+        self.dataset_holds()
+        with self.state.edit_dataset_holds() as holds:
+            released = [name for name, hold in holds.items() if hold["reason"] == reason]
+            for name in released:
+                del holds[name]
         self.state.remove("query_lapse")
         self.state.event("query_lapse_recovered", dataset=spec.id, period=task["period"], released=len(released))
         self._status("query_lapse_recovered", last_dataset=spec.id)
@@ -2489,7 +2590,7 @@ class Engine:
             fields = {"block": None, "hold_keepalive": None, **fields}
         self.state.status(phase=phase, province=self.province.id, **fields)
 
-    async def run(self, stopped: asyncio.Event, sleep=asyncio.sleep, stop_when=None, between=None) -> None:
+    async def run(self, stopped: asyncio.Event, sleep=asyncio.sleep, stop_when=None, between=None, *, release=True) -> None:
         """``between``: callables (sync or async) run after a tick that leaves time to wait.
 
         Memory upkeep goes there: no request of this worker is open then. A
@@ -2514,7 +2615,8 @@ class Engine:
                 except asyncio.TimeoutError:
                     pass
         finally:
-            self.release()
+            if release:
+                self.release()
 
 
 def paging_first(spec: DatasetSpec) -> int:
@@ -2616,12 +2718,13 @@ def settle_query_lapse(state: StateStore, reason: str, **event) -> list[str]:
         return []
     mine = sorted({item["dataset"] for item in lapse.get("run", [])} | {lapse["dataset"]})
     held = f"query_lapse_suspected:{lapse['service']}"
-    holds = state.read("dataset_holds", {}) or {}
-    released = [name for name, hold in holds.items() if hold["reason"] == held and name not in mine]
-    holds = {k: v for k, v in holds.items() if v["reason"] != held}
-    for name in mine:
-        holds.setdefault(name, {"reason": reason, "status": "paused", "at": time.strftime("%Y-%m-%dT%H:%M:%S")})
-    state.write("dataset_holds", holds)
+    with state.edit_dataset_holds() as holds:
+        cleared = [name for name, hold in holds.items() if hold["reason"] == held]
+        released = [name for name in cleared if name not in mine]
+        for name in cleared:
+            del holds[name]
+        for name in mine:
+            holds.setdefault(name, {"reason": reason, "status": "paused", "at": time.strftime("%Y-%m-%dT%H:%M:%S")})
     state.remove("query_lapse")
     state.event("query_lapse_not_recovered", reason=reason, held=mine, released=len(released), **event)
     return mine

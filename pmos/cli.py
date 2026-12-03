@@ -4,7 +4,10 @@ from __future__ import annotations
 import argparse
 import asyncio
 import json
+import os
+import re
 import signal
+import subprocess
 import sys
 import time
 from pathlib import Path
@@ -14,9 +17,277 @@ from .engine import Engine, enqueue
 from .faults import Fault
 from .ledger import Ledger
 from .province import Province, province_ids
-from .province import REPO
+from .province import PROVINCES, REPO
 from .spec import SpecError
 from .state import StateStore
+
+
+ADAPTING_PROVINCES = frozenset({"heilongjiang", "tianjin"})
+SAMPLING_PROVINCES = frozenset({"jilin"})
+PRODUCTION_PROVINCES = frozenset({"jilin"})
+_ADAPTING_READ_ONLY = frozenset({"check", "datasets", "status", "health"})
+_ADAPTING_ARGUMENTS = {
+    "capture": ("minutes",),
+    "candidate": ("index", "id", "name", "period", "start", "date_field", "transport", "file"),
+    "menu-tree": (),
+    "menu-observe": ("menus", "max_business_requests"),
+    "sample-session": ("tasks_sha256", "account_alias", "max_business_requests"),
+}
+_PRODUCTION_ARGUMENTS = {
+    "first-handoff": ("account_alias", "datasets", "budget", "trial_date", "keepalive_dataset", "keepalive_period"),
+    "accept": ("preserve_existing_page",),
+    "pause": (), "resume": (), "stop-all": (),
+    "extend-budget": ("add",), "unlimit-budget": ("phase",),
+    "backfill": ("datasets", "dry_run"), "extend-scope": (),
+    "ack": ("reason",), "release-hold": ("dataset", "all", "reason"),
+    "settle-unknown": ("attempt",),
+    "accept-quarantined": ("attempt",),
+    "review-attempt": ("attempt", "decision"),
+    "review-consumed": ("dry_run",),
+    "prioritize": ("datasets", "clear"),
+}
+_PRODUCTION_EXTRA_COMMANDS = frozenset({"retire-scope"})
+_JILIN_PRODUCTION_ARGUMENTS = {
+    "schedule-filter-survey": ("dataset", "period", "replace_period"),
+    "schedule-filter-proof": ("dataset", "period", "max_queries", "replace_unsent_attempt"),
+    "stage-empty-filter-proof": ("dataset",),
+    "stage-paged-option-proof": ("dataset",),
+    "schedule-filter-inventory": ("dataset", "period", "replace_unsent_attempt"),
+    "schedule-attachment-preflight": ("source_sha256", "after_attempt", "probe_detail", "probe_home"),
+    "admit-filter-proof": ("datasets",),
+    "backfill-filter-scopes": ("datasets",),
+    "watch-serve": ("approval", "response_interval", "out_dir"),
+}
+
+
+def _is_production_command(args):
+    return (args.command in _PRODUCTION_ARGUMENTS or args.command in _PRODUCTION_EXTRA_COMMANDS
+            or args.target == "jilin" and args.command in _JILIN_PRODUCTION_ARGUMENTS)
+
+
+def _adapting_code_revision() -> tuple[str, str]:
+    """Prefer the checkout's HEAD; archived deployments carry RELEASE.json instead."""
+    try:
+        result = subprocess.run(["git", "-C", str(REPO), "rev-parse", "--is-inside-work-tree"],
+                                check=True, capture_output=True, text=True, timeout=5)
+        if result.stdout.strip() not in ("true", "false"):
+            raise ValueError("git_repository_status_invalid")
+        in_repository = result.stdout.strip() == "true"
+    except (FileNotFoundError, subprocess.CalledProcessError):
+        in_repository = False
+    if in_repository:
+        result = subprocess.run(["git", "-C", str(REPO), "rev-parse", "HEAD"],
+                                check=True, capture_output=True, text=True, timeout=5)
+        code_sha, source = result.stdout.strip(), "git"
+    else:
+        metadata = json.loads((REPO / "RELEASE.json").read_text(encoding="utf-8"))
+        if not isinstance(metadata, dict):
+            raise ValueError("release_metadata_invalid")
+        code_sha, source = metadata.get("commit"), "release"
+    # Keep the exact commit spelling accepted by fleet.release_package.
+    if not isinstance(code_sha, str) or re.fullmatch(r"[0-9a-f]{40}(?:[0-9a-f]{24})?", code_sha) is None:
+        raise ValueError("code_sha_invalid")
+    return code_sha, source
+
+
+def _record_adapting_operation(province: Province, args, *, arguments=None, instance=None) -> None:
+    """Durably record intent before dispatch; project only non-credential CLI fields."""
+    try:
+        code_sha, source = _adapting_code_revision()
+        record = {
+            "at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+            "province": province.id,
+            "command": args.command,
+            "arguments": arguments if arguments is not None else {
+                key: getattr(args, key) for key in _ADAPTING_ARGUMENTS[args.command]},
+            "approval": getattr(args, "approval", None),
+            "code_sha": code_sha,
+            "code_sha_source": source,
+        }
+        instance = province.instance() if instance is None else instance
+        instance.mkdir(parents=True, exist_ok=True)
+        with (instance / "operations.jsonl").open("a", encoding="utf-8") as stream:
+            stream.write(json.dumps(record, ensure_ascii=False, default=str) + "\n")
+            stream.flush()
+            os.fsync(stream.fileno())
+    except (OSError, ValueError, subprocess.SubprocessError):
+        raise ValueError("adapting_operation_log_failed") from None
+
+
+def _adapting_province(args) -> Province | None:
+    """Two independent locks; old profiles keep the original dispatch path."""
+    if getattr(args, "command", None) is None:
+        return None
+    try:
+        profile = json.loads((PROVINCES / args.target / "province.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        # Preserve the old release's error/validation order for non-adapting profiles.
+        profile = {}
+    release = profile.get("release") if isinstance(profile, dict) else None
+    mode = release.get("mode") if isinstance(release, dict) else None
+    sampling = args.target in SAMPLING_PROVINCES
+    production = args.target in PRODUCTION_PROVINCES
+    listed = args.target in ADAPTING_PROVINCES or sampling or production
+    stage = "sampling" if sampling or (not listed and mode == "sampling") else "adapting"
+    if mode == "production" and (production or not listed):
+        stage = "production"
+    if not listed and mode not in ("adapting", "sampling", "production"):
+        return None
+    if not listed:
+        raise ValueError(stage + "_province_not_allowed")
+    if mode != stage:
+        raise ValueError(stage + "_release_mode_required")
+    if stage == "production":
+        if args.command not in _ADAPTING_READ_ONLY and not _is_production_command(args):
+            raise ValueError("production_command_disabled:" + args.command)
+        if args.command == "accept" and args.preserve_existing_page:
+            raise ValueError("production_accept_preserve_flag_unsupported")
+        if (_is_production_command(args)
+                and not _production_dry_run(args)
+                and not (getattr(args, "approval", None) or "").strip()):
+            raise ValueError("approval_required")
+        province = Province.load(args.target)
+        province.production_release = True
+        return province
+    allowed = ({"capture", "menu-tree", "menu-observe", "sample-session"} if sampling else
+               {"capture", "menu-tree", "menu-observe", "candidate"})
+    if args.command not in _ADAPTING_READ_ONLY and args.command not in allowed:
+        raise ValueError(stage + "_command_disabled:" + args.command)
+    if args.command in ("capture", "menu-tree", "menu-observe", "sample-session") and not args.approval.strip():
+        raise ValueError("approval_required")
+    province = Province.load(args.target)
+    if args.command in _ADAPTING_ARGUMENTS and args.command != "sample-session":
+        _record_adapting_operation(province, args)
+    return province
+
+
+def _production_dry_run(args):
+    return args.command in ("backfill", "review-consumed") and args.dry_run
+
+
+def _record_production_operation(province, args, *, instance=None):
+    keys = _PRODUCTION_ARGUMENTS.get(args.command, _JILIN_PRODUCTION_ARGUMENTS.get(args.command, ("plan",)))
+    _record_adapting_operation(province, args, arguments={
+        key: getattr(args, key) for key in keys}, instance=instance)
+
+
+def _production_command(province, args):
+    from contextlib import closing
+    from functools import partial
+    from . import production
+    from .browser.observation import province_owner
+    from .production_accounting import reset_exhausted_retry
+    from .production_handoff import first_handoff
+
+    command = args.command
+    record = partial(_record_production_operation, province, args)
+    if command == "watch-serve":
+        record()
+        from .jilin_watch_serve import run
+        return run(province, args)
+    if command in ("first-handoff", "accept"):
+        with province_owner(province.id):
+            if command == "first-handoff":
+                _print(first_handoff(province, args, code_revision=_adapting_code_revision, record=record))
+            else:
+                handoff = acceptance_gate(province)
+                if StateStore(province.instance() / "state").control().get("stop_all"):
+                    raise ValueError("stop_all_requested")
+                record()
+
+                async def run_accept():
+                    return await production.accept(province, handoff, attach=_production_page, stopped=_stop_event())
+
+                _print(asyncio.run(run_accept()))
+        return
+    if command == "settle-unknown":
+        with province_owner(province.id):
+            _print(production.settle_unknown(province, args.attempt, record=record))
+        return
+    if command == "accept-quarantined":
+        from .production_quarantine import accept_quarantined
+        _print(accept_quarantined(province, args.attempt, approval=args.approval))
+        return
+    if command == "review-attempt":
+        from .production_jilin_review import review_attempt
+        _print(review_attempt(province, args.attempt, decision=args.decision, approval=args.approval, record=record,
+                              fleet_check_log=getattr(args, "fleet_check_log", None)))
+        return
+    if command == "review-consumed":
+        from .production_jilin_consumed import reconcile_consumed
+        _print(reconcile_consumed(province, dry_run=args.dry_run, approval=args.approval, record=record))
+        return
+    if command == "retire-scope":
+        with province_owner(province.id):
+            cmd_retire_scope(province, args)
+        return
+    if not (province.instance() / "ledger.sqlite3").is_file():
+        raise ValueError("production_handoff_required")
+    if command == "schedule-filter-survey":
+        from .production_jilin_filter_coverage import schedule_survey
+        _print(schedule_survey(province, args.dataset, args.period, args.approval, record=record,
+                               replace_period=args.replace_period))
+        return
+    if command == "schedule-filter-proof":
+        from .production_jilin_filter_trial import schedule_trial
+        _print(schedule_trial(province, args.dataset, args.period, args.max_queries, args.approval, record=record,
+                              replace_unsent_attempt=args.replace_unsent_attempt))
+        return
+    if command == "stage-empty-filter-proof":
+        from .production_jilin_filter_trial import stage_empty_trial
+        _print(stage_empty_trial(province, args.dataset, args.approval, record=record))
+        return
+    if command == "stage-paged-option-proof":
+        from .production_jilin_filter_trial import stage_paged_option_trial
+        _print(stage_paged_option_trial(province, args.dataset, args.approval, dry_run=args.dry_run, record=record))
+        return
+    if command == "schedule-filter-inventory":
+        from .production_jilin_filter_trial import schedule_inventory
+        _print(schedule_inventory(province, args.dataset, args.period, args.approval, record=record,
+                                  replace_unsent_attempt=args.replace_unsent_attempt))
+        return
+    if command == "schedule-attachment-preflight":
+        from .production_jilin_attachment import schedule
+        _print(schedule(province, args.source_sha256, args.approval, record=record, after_attempt=args.after_attempt,
+                        probe_detail=args.probe_detail, probe_home=args.probe_home))
+        return
+    if command == "admit-filter-proof":
+        from .production_jilin_filter_coverage import admit_filter_proofs
+        _print(admit_filter_proofs(province, args.datasets.split(","), args.approval, record=record))
+        return
+    if command == "backfill-filter-scopes":
+        from .production_jilin_filter_coverage import queue_scope_backfill
+        with province_owner(province.id):
+            _print(queue_scope_backfill(province, args.datasets.split(","), args.approval, record=record))
+        return
+    if command == "prioritize":
+        # The worker reads this control atomically between tasks. Its owner
+        # lock remains held by the worker, and the handoff is read only.
+        with closing(Ledger(province.instance() / "ledger.sqlite3", read_only=True)) as ledger:
+            scope = production.ensure_receipt(ledger, province)["scope"]
+        cmd_prioritize(province, args, production_scope=scope, record=record)
+        return
+    with closing(Ledger(province.instance() / "ledger.sqlite3", read_only=_production_dry_run(args))) as ledger:
+        production.ensure_receipt(ledger, province)
+        if not _production_dry_run(args):
+            record()
+        if command in ("extend-budget", "unlimit-budget"):
+            result = (ledger.extend_handoff(args.add, args.approval) if command == "extend-budget"
+                      else ledger.unlimit_handoff(args.phase, args.approval))
+            _print(result)
+            return
+        if command == "resume":
+            reset_exhausted_retry(ledger)
+    if command == "stop-all":
+        _print(StateStore(province.instance() / "state").set_control(stop_all=True))
+    elif command == "resume":
+        _print(StateStore(province.instance() / "state").set_control(collect=True, paused=False, stop_all=False))
+    elif command == "extend-scope":
+        production.validate_scope(province, json.loads(args.plan.read_text(encoding="utf-8"))["order"])
+        cmd_extend_scope(province, args)
+    else:
+        {"pause": cmd_control, "backfill": cmd_backfill, "ack": cmd_ack,
+         "release-hold": cmd_release_hold}[command](province, args)
 
 
 def _print(value) -> None:
@@ -53,6 +324,25 @@ def cmd_provinces(_args) -> None:
 def cmd_check(province: Province, _args) -> None:
     specs = province.datasets()
     keepalive = province.keepalive_spec()
+    if getattr(_args, "filter_coverage", False):
+        if province.id != "jilin":
+            raise ValueError("filter_coverage_check_is_jilin_only")
+        from contextlib import closing
+        from .production_jilin_filter_coverage import coverage_status
+
+        selected = {name: spec for name, spec in specs.items() if spec.status == "enabled"}
+        ledger_path = province.instance() / "ledger.sqlite3"
+        if ledger_path.is_file():
+            with closing(Ledger(ledger_path, read_only=True)) as ledger:
+                handoff = ledger.handoff()
+            if handoff:
+                selected = {name: specs[name] for name in handoff["scope"]}
+        status = coverage_status(province, selected)
+        passed = all(value not in ("pending", "invalid") for value in status.values())
+        _print({"province": province.id, "filter_coverage": status, "ok": passed})
+        if not passed:
+            raise ValueError("jilin_filter_coverage_incomplete")
+        return
     _print({"province": province.id, "datasets": len(specs), "enabled": len(province.enabled()),
             "keepalive_dataset": keepalive.id if keepalive else None, "ok": True})
 
@@ -72,16 +362,34 @@ def cmd_datasets(province: Province, args) -> None:
 
 def cmd_status(province: Province, args) -> None:
     from .reporting import ledger_snapshot, status_metrics
+    production_release = getattr(province, "production_release", False)
     if getattr(args, "mail", False):
         # For a status mail bridge: counts and timestamps only, read-only.
-        _print({"province": province.id, **status_metrics(province.instance())})
+        status = {"province": province.id, **status_metrics(province.instance())}
+        if production_release:
+            from .production import production_status
+            status.update(production_status(province.instance(), province.datasets()))
+            if requests := status.get("business_requests"):
+                status["requests_last_hour"] = requests["charged_last_hour"]
+            if (retry := status.get("site_retry")) and not status["blocked"]:
+                status["headline"] = "站点不可达，退避次数已达上限" if retry["exhausted"] else "站点不可达，等待自动重试"
+        _print(status)
         return
-    _print({"province": province.id, "release": "offline_only", **ledger_snapshot(province.instance() / "ledger.sqlite3")})
+    release = "sampling" if province.id in SAMPLING_PROVINCES else "offline_only"
+    status = {"province": province.id, "release": release, **ledger_snapshot(province.instance() / "ledger.sqlite3")}
+    if production_release:
+        from .production import production_status
+        status.update(release="production", **production_status(
+            province.instance(), province.datasets(), recheck_items=getattr(args, "sampling_empty_rechecks", False)))
+    _print(status)
 
 
 def cmd_health(province: Province, args) -> None:
     from .health import health
-    _print(health(province.instance(), province.id, args.unit_state))
+    if getattr(province, "production_release", False):
+        _print(health(province.instance(), province.id, args.unit_state, production=True))
+    else:
+        _print(health(province.instance(), province.id, args.unit_state))
 
 
 def cmd_control(province: Province, args) -> None:
@@ -110,23 +418,25 @@ def cmd_release_hold(province: Province, args) -> None:
     if not args.approval.strip():
         raise ValueError("approval_required")
     state = StateStore(province.instance() / "state")
-    holds = state.read("dataset_holds", {}) or {}
-    if getattr(args, "all", False):
-        if args.dataset:
-            raise ValueError("dataset_or_all")
-        names = [name for name, hold in holds.items() if hold["reason"] == args.reason]
-        if not names:
-            raise ValueError("no_dataset_hold")
-    else:
-        current = holds.get(args.dataset)
-        if current is None:
-            raise ValueError("no_dataset_hold")
-        if current["reason"] != args.reason:
-            raise ValueError("hold_reason_mismatch")
-        names = [args.dataset]
-    for name in names:
-        del holds[name]
-    state.write("dataset_holds", holds)
+    with state.edit_dataset_holds() as holds:
+        if getattr(args, "all", False):
+            if args.dataset:
+                raise ValueError("dataset_or_all")
+            names = [name for name, hold in holds.items() if hold["reason"] == args.reason]
+            if not names:
+                raise ValueError("no_dataset_hold")
+        else:
+            current = holds.get(args.dataset)
+            if current is None:
+                raise ValueError("no_dataset_hold")
+            if current["reason"] != args.reason:
+                raise ValueError("hold_reason_mismatch")
+            names = [args.dataset]
+        if province.id == "jilin" and getattr(province, "production_release", False):
+            # Clear the counters while these datasets still appear held to the worker.
+            state.clear_unsent_streaks(names)
+        for name in names:
+            del holds[name]
     for name in names:
         state.event("dataset_released", dataset=name, reason=args.reason, approval=args.approval)
     _print({"released": names, "reason": args.reason})
@@ -625,9 +935,8 @@ def cmd_reopen_refused_bootstrap(province: Province, args) -> None:
     _print({"province": province.id, "reopened": {"dataset": args.dataset, "period": args.period, "scope": args.scope}})
 
 
-def cmd_prioritize(province: Province, args) -> None:
+def cmd_prioritize(province: Province, args, *, production_scope=None, record=None) -> None:
     """These datasets are collected first (normal collection otherwise); --clear restores the handoff order."""
-    state = StateStore(province.instance() / "state")
     entries = []
     for part in ([] if args.clear else [p for p in (args.datasets or "").split(",") if p]):
         name, _, count = part.partition(":")
@@ -637,10 +946,62 @@ def cmd_prioritize(province: Province, args) -> None:
     unknown = [e["dataset"] for e in entries if e["dataset"] not in province.datasets()]
     if unknown or (not entries and not args.clear):
         raise ValueError("prioritize_datasets_unknown:" + ",".join(unknown) if unknown else "prioritize_datasets_required")
+    if production_scope is not None:
+        names = {entry["dataset"] for entry in entries}
+        if len(names) != len(entries) or not names.issubset(production_scope):
+            raise ValueError("production_priority_outside_scope_or_duplicate")
+        if any(entry["items"] is not None for entry in entries):
+            raise ValueError("production_priority_items_not_supported")
+    else:
+        ledger_path = province.instance() / "ledger.sqlite3"
+        if ledger_path.is_file():
+            from contextlib import closing
+            with closing(Ledger(ledger_path, read_only=True)) as ledger:
+                handoff = ledger.handoff()
+            if handoff is not None:
+                outside = [entry["dataset"] for entry in entries if entry["dataset"] not in handoff["scope"]]
+                if outside:
+                    raise ValueError("prioritize_datasets_outside_scope:" + ",".join(outside))
+    if record is not None:
+        record()
+    state = StateStore(province.instance() / "state")
     state.write("priority_datasets", entries)
     state.event("datasets_prioritized", datasets=",".join(
         e["dataset"] + (f":{e['items']}" if e["items"] else "") for e in entries) or "-")
     _print({"province": province.id, "priority_datasets": entries})
+
+
+def cmd_retire_scope(province: Province, args) -> dict:
+    """Offline: permanently remove approved duplicate datasets from a Jilin handoff."""
+    plan = json.loads(args.plan.read_text(encoding="utf-8"))
+    if not isinstance(plan, dict) or set(plan) != {"retire"}:
+        raise ValueError("scope_retirement_plan_invalid")
+    instance = province.instance()
+    path = instance / "ledger.sqlite3"
+    if not path.is_file():
+        raise ValueError("production_handoff_required")
+    cursor = None
+    cursor_path = instance / "state" / "page_cursor.json"
+    if cursor_path.is_file():
+        try:
+            cursor = json.loads(cursor_path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            raise ValueError("scope_retirement_cursor_unreadable") from None
+    in_flight = []
+    if isinstance(cursor, dict) and isinstance(cursor.get("dataset"), str):
+        in_flight.append(cursor["dataset"])
+    from contextlib import closing
+    with closing(Ledger(path)) as ledger:
+        from .production import ensure_receipt
+        ensure_receipt(ledger, province)
+        result = ledger.retire_scope(plan["retire"], args.approval, in_flight=in_flight)
+    state = StateStore(instance / "state")
+    state.event("scope_retired", datasets=[entry["dataset"] for entry in result["retired"]],
+                aliases={entry["dataset"]: entry["alias_of"] for entry in result["retired"]},
+                receipt_sha256=result["receipt_sha256"])
+    output = {"province": province.id, **result}
+    _print(output)
+    return output
 
 
 def cmd_backfill(province: Province, args) -> None:
@@ -654,7 +1015,9 @@ def cmd_backfill(province: Province, args) -> None:
     """
     names = [name for name in args.datasets.split(",") if name]
     specs = province.datasets()
-    ledger = Ledger(province.instance() / "ledger.sqlite3")
+    production = getattr(province, "production_release", False)
+    ledger = Ledger(province.instance() / "ledger.sqlite3", read_only=True) if production and args.dry_run else Ledger(
+        province.instance() / "ledger.sqlite3")
     try:
         handoff = ledger.handoff()
         if handoff is None:
@@ -666,18 +1029,28 @@ def cmd_backfill(province: Province, args) -> None:
         plan = {}
         for name in names:
             spec = specs[name]
-            if spec.period["kind"] != "day":
+            if not production and spec.period["kind"] != "day":
                 raise ValueError("backfill_day_reports_only:" + name)
             known = [p for p in (ledger.oldest_task_period(name), min(legacy.get(name, {}) or [""]) or None) if p]
             if not known:
                 raise ValueError("backfill_nothing_known:" + name)
             before = min(known)
-            days = sum(p < before for p in spec.periods_to_collect())
             options = len(spec.scope_items())
-            plan[name] = {"before": before, "days": days, "options": options, "requests_at_most": days * options}
+            if production:
+                from .production import annual_periods
+                eligible = annual_periods(spec)
+                periods_before = sum(p < before for p in eligible)
+                pages = spec.request.get("pagination", {}).get("max_pages", 500) if "pagination" in spec.request else 1
+                plan[name] = {"before": before, "periods": periods_before, "options": options,
+                              "requests_at_most": periods_before * options * pages}
+            else:
+                days = sum(p < before for p in spec.periods_to_collect())
+                plan[name] = {"before": before, "days": days, "options": options, "requests_at_most": days * options}
         result = {"province": province.id, "backfill": plan,
                   "requests_at_most": sum(item["requests_at_most"] for item in plan.values()),
                   "budget": ledger.request_budget(), "used": ledger.attempts_since_handoff()}
+        if production:
+            result["count_scope"] = "scheduled_data_pages_before_oldest_known_period"
         if args.dry_run:
             _print({**result, "dry_run": True})
             return
@@ -704,6 +1077,12 @@ def cmd_extend_scope(province: Province, args) -> None:
         raise ValueError("seeded_dataset_not_proven:" + ",".join(weak))
     ledger = Ledger(province.instance() / "ledger.sqlite3")
     try:
+        if getattr(province, "production_release", False) and province.id == "jilin":
+            from .production_jilin_filter_coverage import require_coverage
+
+            handoff = ledger.handoff()
+            existing = set(handoff["scope"]) if handoff else set()
+            require_coverage(province, {name: specs[name] for name in plan["order"] if name not in existing})
         _print({"province": province.id, **ledger.extend_scope(plan["order"], plan["seeded"], args.approval)})
     finally:
         ledger.close()
@@ -758,8 +1137,107 @@ def cmd_cutover(province: Province, args) -> None:
             "ledger": result["ledger"]})
 
 
+async def _observation_page(province: Province, *, unique_site_page=False):
+    """Attach to one existing page without work-page creation, navigation or frame resets."""
+    from playwright.async_api import async_playwright
+    from .browser.attach import cdp_endpoint, select_page
+
+    playwright = await async_playwright().start()
+    try:
+        config = province.browser_config()
+        browser = await playwright.chromium.connect_over_cdp(cdp_endpoint(config))
+        page = select_page(browser, province.origin, None if unique_site_page else config.get("page_url_contains"))
+        return playwright, page
+    except BaseException:
+        await playwright.stop()
+        raise
+
+
+async def _production_page(province: Province):
+    return await _observation_page(province, unique_site_page=True)
+
+
+async def _capture_observer(province: Province):
+    from .browser.session import Recorder
+    playwright, page = await _observation_page(province)
+    try:
+        recorder = Recorder(province.origin, province.instance() / "captures" / f"{time.strftime('%Y%m%d-%H%M%S')}.jsonl")
+        tasks: set = set()
+
+        def spawn(coroutine):
+            task = asyncio.ensure_future(coroutine)
+            tasks.add(task)
+            task.add_done_callback(tasks.discard)
+
+        recorder.attach(page.context, spawn)
+        return playwright, recorder
+    except BaseException:
+        await playwright.stop()
+        raise
+
+
+async def _menu_recon(province, args):
+    from .recon import menu_observe, menu_tree
+    if args.command == "menu-observe" and not (province.instance() / "evidence/menu_tree.json").is_file():
+        raise ValueError("observation_menu_tree_required")
+    playwright, page = await _observation_page(province)
+    try:
+        result = (await menu_tree(page, province) if args.command == "menu-tree" else
+                  await menu_observe(page, province, args.menus, args.max_business_requests))
+        _print({**result, "menus": len(result["menus"]) if isinstance(result["menus"], list) else result["menus"]})
+        if not result["ok"]:
+            if result["requests"]["reason"] == "observation_tree_business_attempt" and not result["requests"]["needs_review"]:
+                raise ValueError("observation_tree_business_attempt")
+            raise ValueError("observation_stopped_requires_review:" + str(result["requests"]["reason"]))
+    except OSError:
+        raise ValueError("observation_evidence_unavailable") from None
+    finally:
+        await playwright.stop()
+
+
+async def _sample_session(province, args):
+    import sqlite3
+
+    from .sampling import load_plan, run_session
+    try:
+        plan = load_plan(province, args.tasks, args.tasks_sha256, args.account_alias)
+        arguments = None
+        if args.prepare_jilin_licence:
+            arguments = {key: getattr(args, key) for key in _ADAPTING_ARGUMENTS[args.command]}
+            arguments["prepare_jilin_licence"] = True
+        result = await run_session(province, plan, args.max_business_requests, args.approval,
+                                   args.account_alias, attach=_observation_page, prepare_jilin_licence=args.prepare_jilin_licence,
+                                   record_intent=lambda: _record_adapting_operation(province, args, arguments=arguments))
+    except (OSError, sqlite3.Error):
+        raise ValueError("sampling_local_io_failed") from None
+    _print(result)
+    if not result["ok"]:
+        raise ValueError("sampling_session_stopped:" + str(result["reason"]))
+
+
+def _menus_arg(value):
+    menus = [part.strip() for part in value.split(",")]
+    if (not all(menus) or len(set(menus)) != len(menus)
+            or any("?" in menu or "://" in menu or any(ord(char) < 32 for char in menu) for menu in menus)):
+        raise argparse.ArgumentTypeError("menus must be distinct loaded menu IDs/local routes without query values")
+    return menus
+
+
+def _business_budget_arg(value):
+    try:
+        budget = int(value)
+    except ValueError:
+        budget = 0
+    if budget <= 0:
+        raise argparse.ArgumentTypeError("business request budget must be a positive integer")
+    return budget
+
+
 async def _capture(province: Province, minutes: float) -> None:
-    playwright, _, _, recorder = await _browser(province, record=True)
+    if province.id in ADAPTING_PROVINCES | SAMPLING_PROVINCES:
+        playwright, recorder = await _capture_observer(province)
+    else:
+        playwright, _, _, recorder = await _browser(province, record=True)
     try:
         print(f"Recording {province.name} API calls to {recorder.path} for {minutes} min; "
               "open the report and click query/export in the browser. Ctrl-C to finish.", file=sys.stderr)
@@ -860,12 +1338,16 @@ def main(argv: list[str] | None = None) -> int:
             j.add_argument("--account-alias", required=True)
             j.add_argument("--records", action="store_true", help="include per-row identity digests and holds")
             continue
-        commands.add_parser("check", help="validate province.json and every dataset spec")
+        check = commands.add_parser("check", help="validate province.json and every dataset spec")
+        check.add_argument("--filter-coverage", action="store_true", help="require Jilin native filter scope evidence")
         d = commands.add_parser("datasets", help="list dataset specs")
         d.add_argument("--status")
         d.add_argument("--scopes", action="store_true", help="list scope keys and values")
         st_parser = commands.add_parser("status", help="instance status (no browser, no requests)")
-        st_parser.add_argument("--mail", action="store_true", help="the metrics a status mail needs, as JSON")
+        status_flags = st_parser.add_mutually_exclusive_group() if pid in PRODUCTION_PROVINCES else st_parser
+        status_flags.add_argument("--mail", action="store_true", help="the metrics a status mail needs, as JSON")
+        if pid in PRODUCTION_PROVINCES:
+            status_flags.add_argument("--sampling-empty-rechecks", action="store_true", help="list retained empty pages and their rechecks")
         h = commands.add_parser("health", help="read-only fleet health (no archive scan)")
         h.add_argument("--unit-state", choices=("active", "inactive", "failed", "activating", "deactivating",
                                                  "reloading", "maintenance", "refreshing", "unknown"))
@@ -884,9 +1366,21 @@ def main(argv: list[str] | None = None) -> int:
         st = commands.add_parser("settle-unknown", help="mark an interrupted attempt as unknown after review")
         st.add_argument("attempt", type=int)
         ra = commands.add_parser("review-attempt",
-                                 help="offline: after review, settle the failed attempt of a local-fault block")
+                                 help=("offline: settle or release a reviewed production attempt" if pid in PRODUCTION_PROVINCES
+                                       else "offline: after review, settle the failed attempt of a local-fault block"))
         ra.add_argument("attempt", type=int)
-        ra.add_argument("--decision", required=True, choices=("not_sent", "isolated"))
+        review_decisions = ("not_sent", "isolated")
+        if pid in PRODUCTION_PROVINCES:
+            review_decisions += ("recollect", "resume-period", "recollect-day", "isolate-incomplete-day",
+                                 "recollect-after-relogin")
+        if pid == "jilin":
+            review_decisions += ("release-unsent-member", "release-unsent-month", "restore-recollection", "isolate-recollection-plan",
+                                 "reopen-isolated-plan", "resume-recollection-service-unavailable", "restart-interrupted-empty-recheck",
+                                 "recollect-first-page-unknown", "restart-filter-proof-unknown",
+                                 "resume-refunded-filter-proof", "review-list-timeout", "resume-rate-limited-page",
+                                 "isolate-incomplete-after-cooldown")
+            ra.add_argument("--fleet-check-log", type=Path, help="fresh bound-device Fleet check-only receipt after cooling")
+        ra.add_argument("--decision", required=True, choices=review_decisions)
         ra.add_argument("--approval", required=True, help="the user's approval, verbatim")
         commands.add_parser("run", help="attach to the logged-in browser and run the worker")
         accept = commands.add_parser("accept", help="acceptance run: only with a handoff receipt, stops at its budget")
@@ -1001,6 +1495,88 @@ def main(argv: list[str] | None = None) -> int:
         im.add_argument("--approval", required=True, help="the user's approval, verbatim")
         c = commands.add_parser("capture", help="record the page's own API calls while a human browses")
         c.add_argument("--minutes", type=float, default=10)
+        if pid in ADAPTING_PROVINCES | SAMPLING_PROVINCES:
+            c.add_argument("--approval", required=True, help="the user's approval, verbatim")
+            tree = commands.add_parser("menu-tree", help="read loaded menu data with zero business requests")
+            tree.add_argument("--approval", required=True, help="the user's approval, verbatim")
+            observe = commands.add_parser("menu-observe", help="observe loaded menus sequentially within a business budget")
+            observe.add_argument("--menus", required=True, type=_menus_arg)
+            observe.add_argument("--max-business-requests", required=True, type=_business_budget_arg)
+            observe.add_argument("--approval", required=True, help="the user's approval, verbatim")
+        if pid in SAMPLING_PROVINCES:
+            session = commands.add_parser("sample-session", help="foreground: only explicit sample identities, finite business budget")
+            session.add_argument("--tasks", type=Path, required=True, help="private JSON list of exact dataset/period/dimensions/page tasks")
+            session.add_argument("--tasks-sha256", required=True)
+            session.add_argument("--account-alias", required=True, help="stable non-secret instance account alias")
+            session.add_argument("--max-business-requests", type=_business_budget_arg, required=True)
+            session.add_argument("--prepare-jilin-licence", action="store_true",
+                                 help="bind the approved JL593 leaf through the native menu before its single sample")
+            session.add_argument("--approval", required=True, help="the user's approval, verbatim")
+        if pid in PRODUCTION_PROVINCES:
+            for name in ("accept", "pause", "resume", "stop-all", "settle-unknown", "prioritize"):
+                commands.choices[name].add_argument("--approval", help="required for production, verbatim")
+            retire = commands.add_parser("retire-scope", help="offline: permanently remove approved duplicate datasets")
+            retire.add_argument("--plan", required=True, type=Path,
+                                help="JSON with retire entries containing dataset, alias_of and reason")
+            retire.add_argument("--approval", required=True, help="the user's approval, verbatim")
+            aq = commands.add_parser("accept-quarantined", help="offline: accept one complete isolated answer with the worker stopped")
+            aq.add_argument("attempt", type=int)
+            aq.add_argument("--approval", required=True, help="the user's approval, verbatim")
+            if pid == "jilin":
+                watch = commands.add_parser("watch-serve", help="direct Jilin disclosure listener child (JSONL protocol)")
+                watch.add_argument("--approval", required=True, help="the user's approval, verbatim")
+                watch.add_argument("--response-interval", type=float, default=1.0,
+                                   help="in-memory spacing between listener requests (default: 1 second)")
+                watch.add_argument("--out-dir", type=Path, required=True,
+                                   help="private directory for listener response handoff files")
+                survey = commands.add_parser("schedule-filter-survey", help="inspect filters on an exact pending default query")
+                survey.add_argument("dataset")
+                survey.add_argument("period")
+                survey.add_argument("--replace-period", help="replace the exact existing survey with a closed-day survey")
+                survey.add_argument("--approval", required=True, help="the user's approval, verbatim")
+                proof = commands.add_parser("schedule-filter-proof", help="compare one closed day with its native filter options")
+                proof.add_argument("dataset")
+                proof.add_argument("period")
+                proof.add_argument("--max-queries", type=int, required=True)
+                proof.add_argument("--replace-unsent-attempt", type=int, help="recheck one fully settled member preflight")
+                proof.add_argument("--approval", required=True, help="the user's approval, verbatim")
+                empty_proof = commands.add_parser("stage-empty-filter-proof", help="replay and stage approved all-empty evidence")
+                empty_proof.add_argument("dataset")
+                empty_proof.add_argument("--approval", required=True, help="the user's approval, verbatim")
+                paged_proof = commands.add_parser("stage-paged-option-proof", help="replay a large-table proof with repeated option pages")
+                paged_proof.add_argument("dataset")
+                paged_proof.add_argument("--dry-run", action="store_true")
+                paged_proof.add_argument("--approval", required=True, help="the user's approval, verbatim")
+                inventory = commands.add_parser("schedule-filter-inventory", help="verify controls on a settled view without another data query")
+                inventory.add_argument("dataset")
+                inventory.add_argument("period")
+                inventory.add_argument("--replace-unsent-attempt", type=int, help="recheck one fully settled inventory preflight")
+                inventory.add_argument("--approval", required=True, help="the user's approval, verbatim")
+                attachments = commands.add_parser("schedule-attachment-preflight", help="bind one Jilin attachment to its live native listing")
+                attachments.add_argument("--source-sha256", required=True)
+                attachments.add_argument("--after-attempt", type=int, help="inspect native event bindings after a settled preflight")
+                attachment_probe = attachments.add_mutually_exclusive_group()
+                attachment_probe.add_argument("--probe-detail", action="store_true", help="capture native row-click intent without sending it")
+                attachment_probe.add_argument("--probe-home", action="store_true", help="inspect the native homepage while suppressing outbound requests")
+                attachments.add_argument("--approval", required=True, help="the user's approval, verbatim")
+                admission = commands.add_parser("admit-filter-proof", help="publish receipts bound to the packaged filter specs")
+                admission.add_argument("--datasets", required=True)
+                admission.add_argument("--approval", required=True, help="the user's approval, verbatim")
+                filters = commands.add_parser("backfill-filter-scopes", help="queue verified option scopes, preserving default originals")
+                filters.add_argument("--datasets", required=True)
+                filters.add_argument("--approval", required=True, help="the user's approval, verbatim")
+            cr = commands.add_parser("review-consumed", help="offline: settle consumed sampling collisions with the worker stopped")
+            cr.add_argument("--dry-run", action="store_true", help="inspect pending identities without writing")
+            cr.add_argument("--approval", help="required to apply the review, verbatim")
+            first = commands.add_parser("first-handoff", help="offline: hand off the stopped sampling ledger")
+            first.add_argument("--sample-instance", type=Path, required=True)
+            first.add_argument("--account-alias", required=True)
+            first.add_argument("--datasets", required=True, help="comma-separated enabled dataset IDs")
+            first.add_argument("--trial-date", required=True, help="exact China calendar date for trial tasks")
+            first.add_argument("--budget", type=_business_budget_arg, required=True)
+            first.add_argument("--keepalive-dataset")
+            first.add_argument("--keepalive-period")
+            first.add_argument("--approval", required=True, help="the user's approval, verbatim")
         cand = commands.add_parser("candidate", help="create a candidate spec from a captured call")
         cand.add_argument("index", type=int)
         cand.add_argument("--id", required=True)
@@ -1020,6 +1596,27 @@ def main(argv: list[str] | None = None) -> int:
         e.add_argument("--force-reason")
     args = parser.parse_args(argv)
     try:
+        adapting = _adapting_province(args)
+        if adapting is not None:
+            if getattr(adapting, "production_release", False) and _is_production_command(args):
+                try:
+                    _production_command(adapting, args)
+                except (OSError, __import__("sqlite3").Error):
+                    raise ValueError("production_local_io_failed") from None
+            elif args.command == "sample-session":
+                from .browser.observation import province_owner
+                with province_owner(adapting.id):
+                    asyncio.run(_sample_session(adapting, args))
+            elif args.command in ("capture", "menu-tree", "menu-observe"):
+                from contextlib import nullcontext
+                from .browser.observation import observation_owner, province_owner
+                owner = province_owner(adapting.id) if adapting.id in PRODUCTION_PROVINCES else nullcontext()
+                with owner, observation_owner(adapting.instance()):
+                    asyncio.run(_capture(adapting, args.minutes) if args.command == "capture" else _menu_recon(adapting, args))
+            else:
+                {"check": cmd_check, "datasets": cmd_datasets, "status": cmd_status,
+                 "health": cmd_health, "candidate": cmd_candidate}[args.command](adapting, args)
+            return 0
         if args.target == "jibei":
             from .migration.jibei import INVENTORY, summary
             if args.command in ("check", "datasets"):

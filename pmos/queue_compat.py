@@ -423,6 +423,18 @@ def import_shadow(ledger, rows: list[LegacyTask], context: QueueContext, *, sour
     outcomes are retained instead of overwriting the more inconvenient one.
     """
     context.check()
+    return _import_shadow(ledger, rows, context, source_id=source_id, snapshot_sha256=snapshot_sha256)
+
+
+def import_sampling_shadow(ledger, rows, province, account_alias, *, snapshot_sha256):
+    from .cli import PRODUCTION_PROVINCES
+    if province not in PRODUCTION_PROVINCES or not account_alias:
+        raise ValueError("sampling_handoff_province_not_allowed")
+    return _import_shadow(ledger, rows, QueueContext(province, account_alias),
+                          source_id="new-province-sampling-ledger", snapshot_sha256=snapshot_sha256)
+
+
+def _import_shadow(ledger, rows, context, *, source_id, snapshot_sha256):
     root = Path(__file__).resolve().parents[2]
     if any(ledger.path.resolve().is_relative_to(root / province) for province in PROVINCES):
         raise ValueError("legacy_directory_never_a_shadow_target")

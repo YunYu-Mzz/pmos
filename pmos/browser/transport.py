@@ -33,6 +33,7 @@ from __future__ import annotations
 
 import asyncio
 import base64
+from dataclasses import dataclass
 import hashlib
 import json
 import re
@@ -46,6 +47,9 @@ from ..validate import CAPTURE_TYPE, Response
 from . import challenge, finereport, ui
 
 MAX_RESPONSE_BYTES = 64 * 1024 * 1024
+_CHROMIUM_ERROR_CODE = re.compile(r"(?:^|:\s+)(net::ERR_[A-Z][A-Z0-9_]{0,63})(?=\s|$)")
+SITE_SERVICE_UNAVAILABLE = "site_service_unavailable"
+_FREQUENT_ACCESS = re.compile(r"访问频繁|访问过于频繁|请求过于频繁|请求太频繁|too many requests", re.I)
 
 
 def _matches_request_body(request, expected: dict | None) -> bool:
@@ -560,6 +564,646 @@ class RequestGate:
         self.closed = True
         await asyncio.sleep(0.5)
         return self.counts["business"] == 0
+
+
+class ObserveGate:
+    """Independent reconnaissance gate: serial business calls, durable evidence, no replay."""
+
+    @dataclass
+    class _ObservedRequest:
+        deadline: float
+        stage: str = "forward"
+        source: str = "request_handler"
+        http_status: int | None = None
+        business_status: str | None = None
+        finish_confirmed: bool = False
+        response_complete: bool = False
+        reason: str | None = None
+        message: str | None = None
+
+        def fields(self):
+            return {"stage": self.stage, "source": self.source, "http_status": self.http_status,
+                    "business_status": self.business_status, "headers_received": self.http_status is not None,
+                    "finish_confirmed": self.finish_confirmed, "response_complete": self.response_complete,
+                    "reason": self.reason, **({"message": self.message} if self.message is not None else {})}
+
+    TELEMETRY_PATHS = frozenset({"/px-gateway/exception/sendError"})
+
+    def __init__(self, page, origin, instance, *, max_business_requests, interval=5,
+                 request_timeout=45, clock=time.monotonic, sleep=asyncio.sleep, log=None, passive=False,
+                 background_paths=(), telemetry_paths=(), classify_service_unavailable=False):
+        from .observation import EvidenceLog
+        if (type(max_business_requests) is not int or max_business_requests < 0
+                or type(interval) not in (int, float) or not 0 < interval < float("inf")):
+            raise ValueError("observation_policy_invalid")
+        for name, paths in (("background", background_paths), ("telemetry", telemetry_paths)):
+            if (not isinstance(paths, (list, tuple)) or any(
+                    not isinstance(path, str) or not re.fullmatch(r"/(?!/)[^?#\\\s]*", path) for path in paths)):
+                raise ValueError(f"observation_{name}_paths_invalid")
+        self.page, self.origin, self.instance = page, origin, Path(instance)
+        self.budget, self.interval, self.timeout = max_business_requests, interval, request_timeout
+        self.clock, self.sleep, self.passive = clock, sleep, passive
+        self.log = log or EvidenceLog(self.instance / "evidence/observe.jsonl")
+        self.background_paths = frozenset(background_paths)
+        self.classify_service_unavailable = classify_service_unavailable
+        self.telemetry_paths = frozenset(telemetry_paths)
+        self.counts = dict(business=0, static=0, auth=0, background=0, telemetry=0, other=0, blocked=0)
+        self.by_menu = {}
+        self.menu = {"menu_id": "session", "menu_path": []}
+        self.business_seen = 0
+        self.inflight = 0
+        self.max_inflight = 0
+        self.last_end = None
+        self.closed = self.blocked = False
+        self.reason = None
+        self.error = None
+        self.stopped = asyncio.Event()
+        self._serial = asyncio.Lock()
+        self._seen = {}
+        self._waiting_business = {}
+        self._handlers, self._tasks = set(), set()
+        self._active = {}
+        self._drained = set()
+        self._background_notices = set()
+        self._activity = asyncio.Event()
+
+    def select_menu(self, menu):
+        self.menu = {"menu_id": menu["id"], "menu_path": list(menu.get("path", []))}
+
+    def _count(self, kind, menu):
+        self.counts[kind] += 1
+        counts = self.by_menu.setdefault(menu["menu_id"], dict.fromkeys(self.counts, 0))
+        counts[kind] += 1
+
+    def _block(self, reason):
+        from ..state import StateStore
+        try:
+            StateStore(self.instance / "state").block(reason, category="observation", keepalive_allowed=False)
+        except (OSError, ValueError):
+            self.error = "observation_block_write_failed"
+
+    def record(self, event, **fields):
+        try:
+            self.log.append({"event": event, **fields})
+        except (OSError, ValueError):
+            self.closed = self.blocked = True
+            self.reason = "observation_evidence_write_failed"
+            self.stopped.set()
+            self._block(self.reason)
+            raise ValueError(self.reason) from None
+
+    def stop(self, reason, *, block=True, source="page_guard", complete_failure=False):
+        if self.closed and (self.blocked or not block and not complete_failure):
+            return
+        self.closed, self.reason = True, reason
+        self.blocked = self.blocked or block
+        self.stopped.set()
+        if block:
+            self._block(reason)
+        if block or complete_failure:
+            for observed in self._active.values():
+                if observed.reason is None:
+                    observed.reason, observed.source = reason, source
+        try:
+            message = next((observed.message for observed in self._active.values()
+                            if observed.reason == reason and observed.message is not None), None)
+            self.record("observation_stopped", **self.menu, reason=reason, needs_review=block, source=source,
+                        **({"message": message} if message is not None else {}))
+        except ValueError:
+            pass
+
+    @staticmethod
+    def _worker(request):
+        try:
+            return bool(getattr(request, "service_worker", None)) or request.frame is None
+        except Exception:
+            return True
+
+    def _category(self, request):
+        if self._worker(request):
+            return "other"
+        parsed = urlsplit(request.url)
+        if f"{parsed.scheme}://{parsed.netloc}" != self.origin:
+            return "other"
+        # Suppress page error reporting even if a custom path overlaps a pass list.
+        if parsed.path in self.TELEMETRY_PATHS or parsed.path in self.telemetry_paths:
+            return "telemetry"
+        # Native token polling overlaps GATE_AUTH_PATHS; background takes precedence.
+        if parsed.path in platform.NATIVE_BACKGROUND_PATHS or parsed.path in self.background_paths:
+            return "background"
+        if parsed.path in platform.GATE_AUTH_PATHS:
+            return "auth"
+        if request.method not in ("GET", "HEAD"):
+            return "business"
+        if request.resource_type in platform.GATE_STATIC_TYPES:
+            return "static"
+        return "business" if request.resource_type in ("xhr", "fetch") else "other"
+
+    def _spawn(self, coroutine, *, background=False):
+        task = asyncio.create_task(coroutine)
+        self._tasks.add(task)
+        if background:
+            self._background_notices.add(task)
+        def finished(result):
+            self._tasks.discard(result)
+            self._background_notices.discard(result)
+            if not result.cancelled() and result.exception():
+                self.stop("observation_page_unknown")
+        task.add_done_callback(finished)
+
+    def _request_event(self, request):
+        if self._worker(request):
+            self._spawn(self._external_request(request))
+
+    async def _external_request(self, request, *, category="other", menu=None):
+        if request in self._seen:
+            return
+        menu = dict(self.menu) if menu is None else menu
+        self._seen[request] = (category, menu)
+        self._count(category, menu)
+        try:
+            self.record("request", **menu, category=category, method=request.method, path=urlsplit(request.url).path)
+        except ValueError:
+            pass
+
+    def _response_event(self, response):
+        request = response.request
+        observed = self._active.get(request)
+        if observed is not None:
+            observed.http_status = response.status
+        if response.status in (401, 403, 412, 429):
+            self.stop(f"observation_http_{response.status}", source="request_handler")
+        seen = self._seen.get(request)
+        if seen and seen[0] == "business":
+            return
+        category = seen[0] if seen else self._category(request)
+        self._spawn(self._response_notice(response), background=category == "background")
+
+    def _request_failed_event(self, request):
+        # AbortController/XHR cancellation does not cancel Playwright's route
+        # handler. End only its pre-send wait; forwarded failures stay unknown.
+        task = self._waiting_business.get(request)
+        if task is not None and not task.done():
+            task.cancel()
+
+    async def _response_notice(self, response):
+        request = response.request
+        category, menu = self._seen.get(request, (self._category(request), dict(self.menu)))
+        if response.status in (401, 403, 412, 429):
+            self.stop(f"observation_http_{response.status}", source="request_handler")
+        if request not in self._seen and category == "business":
+            self.business_seen += 1
+            self.stop("observation_untracked_business")
+            from .observation import request_structure
+            try:
+                self.record("untracked_business_response", **menu, http_status=response.status,
+                            outcome="unknown", **request_structure(request))
+            except ValueError:
+                pass
+        elif category != "business":
+            if request not in self._seen:
+                await self._external_request(request, category=category, menu=menu)
+            fields = {}
+            if category == "background":
+                # Renewal/token failures are expected. Keep only the code, never
+                # credentials or body; a missing/failed body must not stop the gate.
+                fields = {"business_status": None, "outcome": "finished"}
+                try:
+                    error = await asyncio.wait_for(response.finished(), self.timeout)
+                    if error:
+                        raise ValueError("response_not_finished")
+                    payload = await asyncio.wait_for(response.body(), self.timeout)
+                    if len(payload) > MAX_RESPONSE_BYTES:
+                        raise ValueError("response_too_large")
+                    fields["business_status"] = platform.business_status(json.loads(payload))
+                except (Exception, asyncio.CancelledError):
+                    fields["outcome"] = "unavailable"
+            try:
+                self.record("response", **menu, category=category, path=urlsplit(request.url).path,
+                            http_status=response.status, **fields)
+            except ValueError:
+                pass
+
+    async def _acquire(self):
+        acquire = asyncio.create_task(self._serial.acquire())
+        stopped = asyncio.create_task(self.stopped.wait())
+        try:
+            await asyncio.wait((acquire, stopped), return_when=asyncio.FIRST_COMPLETED)
+            if self.closed:
+                if acquire.done() and not acquire.cancelled() and acquire.result():
+                    self._serial.release()
+                else:
+                    acquire.cancel()
+                return False
+            return bool(await acquire)
+        except (Exception, asyncio.CancelledError):
+            if acquire.done() and not acquire.cancelled() and acquire.result():
+                self._serial.release()
+            raise
+        finally:
+            if not acquire.done():
+                acquire.cancel()
+            stopped.cancel()
+
+    async def _spacing(self):
+        if self.last_end is None:
+            return not self.closed
+        delay = max(0, self.last_end + self.interval - self.clock())
+        if not delay:
+            return not self.closed
+        waiting = asyncio.create_task(self.sleep(delay))
+        stopped = asyncio.create_task(self.stopped.wait())
+        try:
+            await asyncio.wait((waiting, stopped), return_when=asyncio.FIRST_COMPLETED)
+            if waiting.done():
+                await waiting
+            return not self.closed
+        finally:
+            for task in (waiting, stopped):
+                if not task.done():
+                    task.cancel()
+            await asyncio.gather(waiting, stopped, return_exceptions=True)
+
+    @staticmethod
+    async def _abort_route(route):
+        try:
+            await route.abort("blockedbyclient")
+        except (Exception, asyncio.CancelledError):
+            pass  # An already cancelled, never forwarded route is not a site signal.
+
+    async def _abort(self, route, menu, sequence, *, reason=None):
+        from .observation import request_structure
+        self._waiting_business.pop(route.request, None)
+        self._count("blocked", menu)
+        try:
+            fields = request_structure(route.request)
+        except (Exception, asyncio.CancelledError):
+            fields = {}  # A vanished request must still have a not_sent audit entry.
+        try:
+            self.record("business_aborted", **menu, sequence=sequence, reason=reason or self.reason,
+                        outcome="not_sent", **fields)
+        except ValueError:
+            pass  # record() already persists/stops on evidence failure.
+        finally:
+            await self._abort_route(route)
+
+    def _business_request_recorded(self, request):
+        """Sampling may associate a charged request with the requested page."""
+
+    def _business_response_recorded(self, request, response, payload):
+        """Sampling may retain the admitted target's already checked response."""
+
+    def _defer_business_failure(self, request, response, error):
+        """A caller may classify a transport failure before any HTTP response."""
+        return None
+
+    def _hold_before_header_failure(self, request, observed, sequence, failure):
+        return False
+
+    def _admit_business(self):
+        return True
+
+    def _request_timeout(self, request):
+        return self.timeout
+
+    def _response_body_timeout(self, request):
+        return None
+
+    def _requires_business_json(self, request, response):
+        media = (getattr(response, "headers", {}) or {}).get("content-type", "").partition(";")[0].strip().lower()
+        return media == "application/json" or media.endswith("+json") or media == "text/json"
+
+    def _rate_limit_evidence(self, category):
+        return {}
+
+    def _payload_protection(self, response, payload, text):
+        if re.search(r"<input\b[^>]*\btype\s*=\s*['\"]?password\b", text, re.I):
+            return "observation_login_form"
+        return None
+
+    def _complete_failure(self, reason):
+        self.stop(reason, block=False, complete_failure=True, source="request_handler")
+
+    def _business_finished(self, request, outcome, observed):
+        """Called after the terminal record, outside request failure classification."""
+
+    async def _stage(self, observed, stage, call):
+        observed.stage = stage
+        left = observed.deadline - self.clock()
+        if left <= 0:
+            raise TimeoutError()
+        async with asyncio.timeout(left):
+            result = await call()
+        if self.clock() >= observed.deadline:
+            if stage == "response" and result is not None:
+                observed.http_status = result.status
+                if result.status in (401, 403, 412, 429):
+                    self.stop(f"observation_http_{result.status}", source="request_handler")
+            elif stage == "finish" and not result:
+                observed.finish_confirmed = True
+                self.last_end = self.clock()
+            elif stage == "body":
+                observed.response_complete = True
+            raise TimeoutError()
+        return result
+
+    async def _business(self, route, menu, sequence):
+        from .observation import request_structure, shape
+        if self.passive:
+            self.stop("observation_tree_business_attempt", block=False)
+        if self.closed:
+            return await self._abort(route, menu, sequence)
+        acquired = False
+        observed = response = payload = None
+        fields = {}
+        task = asyncio.current_task()
+        try:
+            self._waiting_business[route.request] = task
+            if getattr(route.request, "failure", None):
+                raise asyncio.CancelledError()
+            acquired = await self._acquire()
+            if not acquired:
+                return await self._abort(route, menu, sequence)
+            if not await self._spacing():
+                return await self._abort(route, menu, sequence)
+            if self.counts["business"] >= self.budget:
+                self.stop("observation_budget_exhausted", block=False)
+                return await self._abort(route, menu, sequence)
+            if not self._admit_business():
+                return await self._abort(route, menu, sequence)
+            timeout = self._request_timeout(route.request)
+            self.record("business_request", **menu, sequence=sequence, **request_structure(route.request))
+            if self.closed:
+                return await self._abort(route, menu, sequence)
+            self._business_request_recorded(route.request)
+            self._count("business", menu)
+            self.inflight += 1
+            self.max_inflight = max(self.max_inflight, self.inflight)
+            self._waiting_business.pop(route.request, None)
+            observed = self._ObservedRequest(self.clock() + timeout)
+            self._active[route.request] = observed
+            self._activity.set()
+            await self._stage(observed, "forward", route.continue_)
+            if self.counts["business"] == self.budget:
+                self.stop("observation_budget_exhausted", block=False)
+            response = await self._stage(observed, "response", route.request.response)
+            if response is None:
+                raise ValueError("no_response")
+            observed.http_status = response.status
+            if response.status in (401, 403, 412, 429):
+                self.stop(f"observation_http_{response.status}", source="request_handler")
+            elif response.status == 200:
+                if body_timeout := self._response_body_timeout(route.request):
+                    observed.deadline = self.clock() + body_timeout
+                    self._activity.set()
+            error = await self._stage(observed, "finish", response.finished)
+            if error:
+                raise ValueError("response_not_finished")
+            observed.finish_confirmed = True
+            self.last_end = self.clock()
+            payload = await self._stage(observed, "body", response.body)
+            observed.response_complete = True
+            if len(payload) > MAX_RESPONSE_BYTES:
+                raise ValueError("response_too_large")
+            observed.stage = "parse"
+            body = None
+            parsed_json = False
+            try:
+                body = json.loads(payload)
+                parsed_json = True
+            except (ValueError, UnicodeError):
+                pass
+            try:
+                text = json.dumps(body, ensure_ascii=False) if parsed_json else payload.decode("utf-8")
+            except UnicodeError:
+                text = ""
+            observed.business_status = business_status = platform.business_status(body)
+            observed.stage = "classify"
+            requires_json = self._requires_business_json(route.request, response)
+            message = body.get("message") if isinstance(body, dict) else None
+            message = message if isinstance(message, str) else ""
+            reported_message = (message[:200] or None) if self.classify_service_unavailable else None
+            temporary = (self.classify_service_unavailable and response.status == 200 and business_status == "5030"
+                         and "暂不可用" in message)
+            frequent = _FREQUENT_ACCESS.search(text)
+            if frequent or (not temporary and "稍后再试" in text):
+                observed.message = reported_message
+                self.stop("observation_rate_limited", source="request_handler")
+                fields.update(self._rate_limit_evidence("too_frequent" if frequent else "retry_later"))
+            elif business_status in platform.AUTH_STATUS or platform.AUTH_TEXT.search(text):
+                observed.message = reported_message
+                self.stop("observation_business_unauthenticated", source="request_handler")
+            elif business_status in platform.PERMISSION_STATUS or re.search(r"无权限|无权访问|未登录", text):
+                observed.message = reported_message
+                self.stop("observation_business_denied", source="request_handler")
+            elif business_status in platform.RATE_LIMIT_STATUS:
+                observed.message = reported_message
+                self.stop("observation_rate_limited", source="request_handler")
+                fields.update(self._rate_limit_evidence("business_status"))
+            elif protection := self._payload_protection(response, payload, "" if parsed_json else text):
+                self.stop(protection, source="request_handler")
+            elif response.status >= 400:
+                if response.status in (401, 403, 412, 429):
+                    observed.message = reported_message
+                self.stop("observation_http_error", source="request_handler")
+            elif temporary and not self.blocked:
+                observed.message = reported_message
+                self._complete_failure(SITE_SERVICE_UNAVAILABLE)
+            elif requires_json and not parsed_json:
+                observed.stage = "parse"
+                self._complete_failure("observation_business_json_invalid")
+            elif requires_json and business_status is None:
+                self._complete_failure("observation_business_status_missing")
+            elif business_status not in (None, *platform.SUCCESS_STATUS):
+                self._complete_failure("observation_unexpected_business_status")
+            fields["data_shape"] = (shape(body.get("data") if isinstance(body, dict) else body) if parsed_json
+                                    else {"type": "binary", "bytes": len(payload)})
+            outcome = ("failed" if observed.reason == SITE_SERVICE_UNAVAILABLE else
+                       "stopped" if observed.reason else "finished")
+        except (Exception, asyncio.CancelledError) as error:
+            if observed is None:
+                reason = (self.reason if self.reason == "observation_evidence_write_failed" else
+                          "page_cancelled_before_send" if isinstance(error, asyncio.CancelledError) else
+                          "request_failed_before_send")
+                return await self._abort(route, menu, sequence, reason=reason)
+            source = "drain" if task in self._drained else "request_handler"
+            reason = self._defer_business_failure(route.request, response, error)
+            if reason:
+                observed.reason, observed.source = reason, source
+                outcome = "unavailable"
+            elif observed.response_complete:
+                self.stop("observation_request_deadline" if isinstance(error, TimeoutError) else
+                          "observation_response_processing_failed", source=source)
+                outcome = "stopped"
+            else:
+                fields["failure"] = ("deadline" if isinstance(error, TimeoutError) else
+                                     "cancelled" if isinstance(error, asyncio.CancelledError) else "failed")
+                if fields["failure"] == "failed":
+                    fields["error_class"] = type(error).__name__
+                    request_failure = getattr(route.request, "failure", None)
+                    for detail in (request_failure, str(error)):
+                        if isinstance(detail, str) and (match := _CHROMIUM_ERROR_CODE.search(detail)):
+                            fields["net_error_code"] = match[1]
+                            break
+                recovery = (source == "request_handler" and observed.stage == "response"
+                            and observed.http_status is None and fields["failure"] in ("deadline", "failed")
+                            and self._hold_before_header_failure(route.request, observed, sequence, fields["failure"]))
+                if recovery:
+                    observed.reason = "observation_unknown_request"
+                    fields["browser_terminated_before_headers"] = True
+                    if isinstance(recovery, str):
+                        fields["retry_reason"] = recovery
+                else:
+                    self.stop("observation_unknown_request", source=source)
+                outcome = "unknown"
+            if not observed.finish_confirmed:
+                self.last_end = self.clock()
+        finally:
+            self._waiting_business.pop(route.request, None)
+            self._drained.discard(task)
+            if observed is not None:
+                self._active.pop(route.request, None)
+                self.inflight -= 1
+            if acquired:
+                self._serial.release()
+        try:
+            self.record("business_response", **menu, sequence=sequence, outcome=outcome, **observed.fields(),
+                        response_ended=self.last_end if observed.finish_confirmed else None, **fields)
+            if outcome in ("finished", "stopped", "failed") and payload is not None and observed.response_complete:
+                self._business_response_recorded(route.request, response, payload)
+            self._business_finished(route.request, outcome, observed)
+        except (Exception, asyncio.CancelledError):
+            self.stop("observation_response_processing_failed", source="request_handler")
+
+    async def handle(self, route):
+        task = asyncio.current_task()
+        self._handlers.add(task)
+        try:
+            request = route.request
+            category = self._category(request)
+            menu = dict(self.menu)
+            if category == "business":
+                self._seen[request] = (category, menu)
+                self.business_seen += 1
+                return await self._business(route, menu, self.business_seen)
+            if request not in self._seen:
+                self._seen[request] = (category, menu)
+                self._count(category, menu)
+                try:
+                    self.record("request", **menu, category=category, method=request.method, path=urlsplit(request.url).path,
+                                **({"outcome": "not_sent", "reason": "page_telemetry_suppressed"} if category == "telemetry" else {}))
+                except ValueError:
+                    pass
+            if category == "telemetry":
+                return await self._abort_route(route)
+            await route.continue_()
+        finally:
+            self._handlers.discard(task)
+
+    async def wait_idle(self):
+        current = asyncio.current_task()
+        idle_deadline = self.clock() + self.timeout
+        request_deadline = None
+        while tasks := ((self._handlers | self._tasks) - {current}):
+            self._activity.clear()
+            waiting = set(self._waiting_business.values())
+            if self._active:
+                request_deadline = max(observed.deadline for observed in self._active.values())
+            deadline = request_deadline if request_deadline is not None else idle_deadline
+            activity = asyncio.create_task(self._activity.wait())
+            try:
+                done, _ = await asyncio.wait((*tasks, activity), timeout=max(0, deadline - self.clock()),
+                                             return_when=asyncio.FIRST_COMPLETED)
+            finally:
+                activity.cancel()
+            if done:
+                for task in done & tasks:
+                    if not task.cancelled() and task.exception():
+                        self.stop("observation_evidence_write_failed", source="drain")
+                continue
+            pending = {task for task in tasks if not task.done()}
+            if pending - waiting - self._background_notices:
+                self.stop("observation_unknown_request", source="drain")
+            self._drained.update(pending)
+            for task in pending:
+                task.cancel()
+            await asyncio.gather(*pending, return_exceptions=True)
+            self._drained.difference_update(pending)
+            return
+
+    def summary(self):
+        return {**self.counts, "business_seen": self.business_seen, "max_inflight": self.max_inflight,
+                "reason": self.reason, "needs_review": self.blocked, "evidence_error": self.error,
+                "menus": {key: dict(value) for key, value in self.by_menu.items()}}
+
+    async def __aenter__(self):
+        from .observation import ensure_unblocked
+        ensure_unblocked(self.instance)
+        self.record("observe_armed", business_budget=self.budget, interval=self.interval, passive=self.passive,
+                    background_paths=sorted(self.background_paths), native_background_paths=sorted(platform.NATIVE_BACKGROUND_PATHS),
+                    telemetry_paths=sorted(self.telemetry_paths), native_telemetry_paths=sorted(self.TELEMETRY_PATHS))
+        try:
+            await self.page.context.route("**/*", self.handle)
+            self.page.context.on("request", self._request_event)
+            self.page.context.on("response", self._response_event)
+            self.page.context.on("requestfailed", self._request_failed_event)
+        except Exception:
+            self.stop("observation_gate_unavailable")
+            try:
+                await self.page.context.unroute("**/*", self.handle)
+            except Exception:
+                pass
+            raise ValueError("observation_gate_unavailable") from None
+        return self
+
+    def _cleanup_is_settled(self):
+        """Check outstanding work while the gate still owns its ledger."""
+        try:
+            if (self.blocked or self.error is not None or self.inflight != 0 or self._serial.locked()
+                    or len(self._active) or len(self._waiting_business)):
+                return False
+            from .observation import EvidenceLog
+            log = self.log
+            if type(log) is EvidenceLog:
+                # Reconnaissance has no attempt ledger. Unknown wire outcomes already block the gate.
+                return True
+
+            from ..production_accounting import ProductionLog
+            from ..sampling import SamplingLog
+            if isinstance(log, ProductionLog):
+                query = "SELECT 1 FROM production_requests WHERE run=? AND outcome IN ('pending','unknown') LIMIT 1"
+                run = log.run
+            elif isinstance(log, SamplingLog):
+                query = "SELECT 1 FROM sampling_requests WHERE session_id=? AND outcome IN ('pending','unknown') LIMIT 1"
+                run = log.session_id
+            else:
+                return False
+            return (isinstance(run, str) and bool(run) and not log.ledger.unsettled()
+                    and log.ledger.db.execute(query, (run,)).fetchone() is None)
+        except Exception:
+            return False  # A failed state or ledger read cannot certify shutdown.
+
+    async def __aexit__(self, *exc):
+        self.closed = True
+        self.stopped.set()
+        await asyncio.sleep(0)
+        await self.wait_idle()
+        try:
+            self.page.context.remove_listener("request", self._request_event)
+            self.page.context.remove_listener("response", self._response_event)
+            self.page.context.remove_listener("requestfailed", self._request_failed_event)
+            await self.page.context.unroute("**/*", self.handle)
+        except Exception as error:
+            if self._cleanup_is_settled():
+                try:
+                    self.record("observation_gate_cleanup_failed", error_type=type(error).__name__)
+                except ValueError:
+                    pass  # record() preserves the existing evidence-write protection.
+            else:
+                self.stop("observation_gate_cleanup_unknown")
+        await self.wait_idle()
+        self._seen.clear()
+        self._waiting_business.clear()
 
 
 class _NoGate:

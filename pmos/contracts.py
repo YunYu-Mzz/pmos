@@ -127,6 +127,22 @@ def normalized_period(value: dict) -> dict:
     raise ValueError("explicit_period_kind_required")
 
 
+def period_matches(period: object, kind: str, expected: dict) -> bool:
+    """Compare a recorded period string to the canonical task identity."""
+    if not isinstance(period, str):
+        return False
+    if kind == "native_open_range":
+        value = {"kind": kind, "start": period, "end": None}
+    elif kind == "request_anchor":
+        value = {"kind": kind, "anchor": period}
+    else:
+        value = {"kind": kind, "label": period}
+    try:
+        return normalized_period(value) == expected
+    except (ValueError, OverflowError):
+        return False
+
+
 @dataclass(frozen=True)
 class TaskIdentity:
     province: str

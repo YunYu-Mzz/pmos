@@ -1,0 +1,245 @@
+{
+  "id": "JL300",
+  "name": "气象数据",
+  "status": "enabled",
+  "period": {
+    "kind": "snapshot"
+  },
+  "request": {
+    "transport": "component",
+    "method": "POST",
+    "frame": "/pxf-trading-disclosure-out/#/pxf-trading-disclosure-out/meteorologicalData",
+    "existing_frame_only": true,
+    "path": "/px-trading-disclosure-out/weatherForecastData/pageList",
+    "component": "*",
+    "match": {
+      "__pmosJilinDataset": "JL300"
+    },
+    "call": "__pmosJilinQuery",
+    "args": [
+      "{date}",
+      1,
+      10
+    ],
+    "prepare": [
+      {
+        "script": "jilin_bind_query",
+        "args": {
+          "dataset": "JL300",
+          "title": "气象数据",
+          "component": null,
+          "route": "/pxf-trading-disclosure-out/meteorologicalData",
+          "periodKind": "snapshot",
+          "maxPageSize": 10,
+          "dateLabels": [],
+          "dateInputCount": 1,
+          "pending": false
+        }
+      }
+    ],
+    "pagination": {
+      "page": "args.1",
+      "page_size": 10,
+      "first_page": 1,
+      "records": "data.records",
+      "total": "data.total",
+      "max_pages": 10000
+    }
+  },
+  "response": {
+    "kind": "json"
+  },
+  "source": {
+    "schema": "jilin-dataset-source/1",
+    "batch": "JL2-B08",
+    "menu_path": [
+      "信息披露",
+      "气象数据"
+    ],
+    "alias_source_menu_path": null,
+    "menu_identity_sha256": "bcac3dedc89e0c8270b3c79ff6e16501f72f77c1b6abca4fb1b873b5c7fec90a",
+    "alias_of": null,
+    "possible_alias_of": [],
+    "originals": [
+      {
+        "sha256": "1368f252c03a226d9d8840e379c5e4fc10ae3269733c2dc6c58bc8f1b4885d40",
+        "file": "evidence/snapshots/raw/1368f252c03a226d9d8840e379c5e4fc10ae3269733c2dc6c58bc8f1b4885d40.bin",
+        "path": "/px-trading-disclosure-out/weatherForecastData/pageList"
+      }
+    ],
+    "primary_sha256": "1368f252c03a226d9d8840e379c5e4fc10ae3269733c2dc6c58bc8f1b4885d40",
+    "screenshots": [
+      {
+        "kind": "full",
+        "file": "evidence/screenshots/menu_bcac3dedc89e0c82/landing_full.png",
+        "sha256": "7ff67c7967a941f8df581732e04eaafa66ff7114d9ecf28aeee61a817649845f",
+        "matches_sha256": true
+      },
+      {
+        "kind": "area",
+        "file": "evidence/screenshots/menu_bcac3dedc89e0c82/landing_area.png",
+        "sha256": "fefea9f0e05281e0a7a44f9a5729a8eabcef707bcb6cf246f52b359a32f0f3f1",
+        "matches_sha256": true
+      }
+    ],
+    "snapshot": null,
+    "parser": "pmos.adapters.jilin.decode",
+    "decoder_contract": {
+      "kind": "json",
+      "shape": "mybatis_page",
+      "status_field": "code",
+      "success_statuses": [
+        0,
+        "0",
+        200,
+        "200"
+      ],
+      "required_row_fields": [],
+      "allow_null_empty_list": false,
+      "allow_zero_reported_pages": false,
+      "nonempty_schema_observed": true
+    },
+    "reused_parser": "jilin.mybatis",
+    "reuse_reason": "山西/冀北原解析器要求 data.list；吉林现货实际为 data.records/current/size，需显式容器适配。",
+    "period_start_basis": "requested_window_not_verified_earliest_nonempty",
+    "requested_window_start": "2026-01-01",
+    "earliest_nonempty_verified": false,
+    "scope_strategy": "native_default_all_no_cartesian_product",
+    "options_from_native_component": true,
+    "real_option_values_in_git": false,
+    "all_options_verified": false,
+    "download_candidates_only": false,
+    "attachment_runtime_implemented": null,
+    "cost_estimate": {
+      "basis": "one_current_snapshot_not_historical_daily",
+      "sample_total_rows": 70,
+      "default_page_requests": 7,
+      "deduplicated_requests": 7,
+      "spacing_seconds": 6,
+      "spacing_days": 7e-05,
+      "max_native_page_size_scenario_requests": 1,
+      "max_page_scenario_proven": false,
+      "attachment_references_updated_in_2026": null,
+      "attachments_download_cost": null
+    },
+    "ui_headers": [
+      "行政级别",
+      "行政区名称",
+      "预报日期",
+      "天气现象",
+      "平均气温(℃)",
+      "最高气温(℃)",
+      "最低气温(℃)",
+      "湿度(%)",
+      "温湿指数",
+      "风速(m/s)",
+      "风向(°)",
+      "辐照度(W/㎡)",
+      "云量(%)"
+    ],
+    "lifecycle": {
+      "official_attempt_id": 113,
+      "sampled": true,
+      "verified": false,
+      "reason": "official_sample_gate_closed_offline_replay_is_not_an_attempt"
+    },
+    "pending": [
+      "official_attempt_gate_closed",
+      "earliest_nonempty_date_pending",
+      "all_options_boundary_pending",
+      "date_change_vs_query_event_single_request_binding_pending",
+      "complete_cross_page_runtime_binding_pending",
+      "runtime_native_glue_online_verification_pending"
+    ],
+    "formal_cli_decoder_routing": "pending_common_owner_review_no_public_code_changed",
+    "runtime_reviewed": false,
+    "runtime_review_reason": "offline_specs_and_synthetic_glue_only_no_official_online_attempt"
+  },
+  "history": [
+    {
+      "at": "2026-11-20T16:15:13.293186+08:00",
+      "event": "candidate_from_saved_jl1_evidence",
+      "batch": "JL2-B08",
+      "original_count": 1,
+      "new_business_requests": 0,
+      "official_attempt_id": null,
+      "state_reason": "candidate_until_official_attempt_and_boundaries_pass"
+    },
+    {
+      "at": "2026-11-20T16:15:17.596100+08:00",
+      "event": "offline_original_replay",
+      "batch": "JL2-B08",
+      "official_attempt_id": null,
+      "website_requests": 0,
+      "receipt_sha256": "9b569f761629a8d0c85b547d9dee6214604cf2dd847c45dfce7b2074d5f27078",
+      "decoded_originals": 1,
+      "rejected_originals": 0,
+      "raw_sha256": [
+        "1368f252c03a226d9d8840e379c5e4fc10ae3269733c2dc6c58bc8f1b4885d40"
+      ],
+      "parsed_sha256": [
+        "4213b6c653ad995453e294e066ee201cd0cdfb8e76f30a7f0032a171262cd5e2"
+      ],
+      "source_fields_preserved": true,
+      "matching_saved_tables": 0,
+      "mismatching_row_counts": 0,
+      "table_comparisons": [
+        {
+          "source_sha256": "1368f252c03a226d9d8840e379c5e4fc10ae3269733c2dc6c58bc8f1b4885d40",
+          "snapshot_sha256": "e755c3bc25b0dd28c5ef8fd66c756c030735e3cb6d927f84420fd8bd2eb55d01",
+          "source_rows": 10,
+          "visible_data_rows": 10,
+          "row_count_match": true,
+          "all_mapped_values_match": false,
+          "mapped_columns": 0,
+          "reason": "column_mapping_pending",
+          "semantic_acceptance_complete": false
+        },
+        {
+          "source_sha256": "1368f252c03a226d9d8840e379c5e4fc10ae3269733c2dc6c58bc8f1b4885d40",
+          "snapshot_sha256": "a7a8ac5c7dfab391775e775eb34582f24c2326125eafb50579e60a70d699b41c",
+          "source_rows": 10,
+          "visible_data_rows": 10,
+          "row_count_match": true,
+          "all_mapped_values_match": false,
+          "mapped_columns": 0,
+          "reason": "column_mapping_pending",
+          "semantic_acceptance_complete": false
+        }
+      ],
+      "screenshots": [
+        {
+          "kind": "full",
+          "sha256": "7ff67c7967a941f8df581732e04eaafa66ff7114d9ecf28aeee61a817649845f",
+          "hash_match": true
+        },
+        {
+          "kind": "area",
+          "sha256": "fefea9f0e05281e0a7a44f9a5729a8eabcef707bcb6cf246f52b359a32f0f3f1",
+          "hash_match": true
+        }
+      ],
+      "unit_state": "original_ui_headers_retained_no_unit_inference",
+      "sum_state": "per_field_arithmetic_in_private_audit_not_semantic_total_acceptance",
+      "null_zero_state": "original_fields_and_missing_keys_preserved",
+      "boundaries": "offline_saved_evidence_only_online_pending",
+      "lifecycle_status": "candidate"
+    },
+    {
+      "at": "2026-11-21T02:29:32+08:00",
+      "coverage": "selected_page_only",
+      "event": "sample_ok",
+      "identity_key": "659b85bc2c0de441d3eb89c477e7f0ea00984d9b55bff8ab8b7cb59558ee2b5b",
+      "official_attempt_id": 113,
+      "page": 1,
+      "period": "2026-11-21",
+      "result": "saved",
+      "sha256": "a674c743d930085a9b641edd3480dbed447950aa3da9b8a8cdd7bcd233cbb436"
+    },
+    {
+      "at": "2026-11-22T23:43:22+08:00",
+      "event": "enabled",
+      "force_reason": "剩下的直接全部加进去跑"
+    }
+  ]
+}

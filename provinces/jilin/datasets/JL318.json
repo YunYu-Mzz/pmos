@@ -1,0 +1,248 @@
+{
+  "id": "JL318",
+  "name": "电力用户历史用电信息",
+  "status": "enabled",
+  "period": {
+    "kind": "month",
+    "start": "2026-01",
+    "end": "today"
+  },
+  "request": {
+    "transport": "component",
+    "method": "POST",
+    "frame": "/pxf-transaction-out/#/pxf-transaction-out/statement/consenergy",
+    "existing_frame_only": true,
+    "path": "/px-transaction-out/yxMonthEnergy/getconsenergylist",
+    "component": "*",
+    "match": {
+      "__pmosJilinDataset": "JL318"
+    },
+    "call": "__pmosJilinQuery",
+    "args": [
+      "{month}",
+      1,
+      10
+    ],
+    "prepare": [
+      {
+        "script": "jilin_bind_query",
+        "args": {
+          "dataset": "JL318",
+          "title": "电力用户历史用电信息",
+          "component": null,
+          "route": "/pxf-transaction-out/statement/consenergy",
+          "periodKind": "month",
+          "maxPageSize": 10,
+          "dateLabels": [
+            "选择月份"
+          ],
+          "dateInputCount": 1,
+          "pending": false
+        }
+      }
+    ],
+    "pagination": {
+      "page": "args.1",
+      "page_size": 10,
+      "first_page": 1,
+      "records": "data.list",
+      "total": "data.total",
+      "max_pages": 10000
+    }
+  },
+  "response": {
+    "kind": "json"
+  },
+  "source": {
+    "schema": "jilin-dataset-source/1",
+    "batch": "JL2-B19",
+    "menu_path": [
+      "信息披露",
+      "电力用户历史用电信息"
+    ],
+    "alias_source_menu_path": null,
+    "menu_identity_sha256": "bd4b5a8eddabd895f1192743ed9ee530be7b42bc02e0f44eaea57a0d019b1170",
+    "alias_of": null,
+    "possible_alias_of": [],
+    "originals": [
+      {
+        "sha256": "d7d3ec26268ebe5374412e693fa5dc20b4b4dd7728d65e4deef0ff46fbfe2770",
+        "file": "evidence/snapshots/raw/d7d3ec26268ebe5374412e693fa5dc20b4b4dd7728d65e4deef0ff46fbfe2770.bin",
+        "path": "/px-transaction-out/yxMonthEnergy/getconsenergylist"
+      }
+    ],
+    "primary_sha256": "d7d3ec26268ebe5374412e693fa5dc20b4b4dd7728d65e4deef0ff46fbfe2770",
+    "screenshots": [
+      {
+        "kind": "full",
+        "file": "evidence/screenshots/menu_bd4b5a8eddabd895/landing_full.png",
+        "sha256": "cb4d8ffa6168480bb1bd9140380a5dd942cbcc669cf9424cf5a4310d5c13c268",
+        "matches_sha256": true
+      },
+      {
+        "kind": "area",
+        "file": "evidence/screenshots/menu_bd4b5a8eddabd895/landing_area.png",
+        "sha256": "8f08de7a0079c8f0bb9a88e84305c1cfd9d4fd1c39cce6f80543b3e9879532db",
+        "matches_sha256": true
+      }
+    ],
+    "snapshot": null,
+    "parser": "pmos.adapters.jilin.decode",
+    "decoder_contract": {
+      "kind": "json",
+      "shape": "pagehelper_page",
+      "status_field": "code",
+      "success_statuses": [
+        0,
+        "0",
+        200,
+        "200"
+      ],
+      "required_row_fields": [],
+      "allow_null_empty_list": false,
+      "allow_zero_reported_pages": false,
+      "reported_pages_equals_total": false,
+      "nonempty_schema_observed": false
+    },
+    "reused_parser": "shanxi.paged_records + jilin.pagehelper",
+    "reuse_reason": "只复用已有明确容器；未观察业务行时拒绝猜字段和成功形态。",
+    "period_start_basis": "requested_window_not_verified_earliest_nonempty",
+    "requested_window_start": "2026-01-01",
+    "earliest_nonempty_verified": false,
+    "scope_strategy": "native_no_filters_verified",
+    "options_from_native_component": true,
+    "real_option_values_in_git": false,
+    "all_options_verified": true,
+    "download_candidates_only": false,
+    "attachment_runtime_implemented": null,
+    "cost_estimate": {
+      "basis": "constant_sample_density_scenario_not_annual_observation",
+      "sample_total_rows": 0,
+      "default_page_requests": 11,
+      "deduplicated_requests": 11,
+      "spacing_seconds": 10,
+      "spacing_days": 0.00012,
+      "max_native_page_size_scenario_requests": 11,
+      "max_page_scenario_proven": false,
+      "attachment_references_updated_in_2026": null,
+      "attachments_download_cost": null
+    },
+    "ui_headers": [
+      "",
+      "",
+      "",
+      "",
+      "",
+      "结算类型",
+      "峰电量",
+      "平电量",
+      "谷电量",
+      "尖峰电量",
+      "总用电量",
+      "",
+      "电力用户名称",
+      "营销户号",
+      "用户类型",
+      "所属月份",
+      "",
+      "",
+      "",
+      "",
+      "",
+      ""
+    ],
+    "lifecycle": {
+      "official_attempt_id": null,
+      "sampled": false,
+      "verified": false,
+      "reason": "official_sample_gate_closed_offline_replay_is_not_an_attempt"
+    },
+    "pending": [
+      "official_attempt_gate_closed",
+      "earliest_nonempty_date_pending",
+      "date_change_vs_query_event_single_request_binding_pending",
+      "complete_cross_page_runtime_binding_pending",
+      "runtime_native_glue_online_verification_pending"
+    ],
+    "formal_cli_decoder_routing": "pending_common_owner_review_no_public_code_changed",
+    "runtime_reviewed": false,
+    "runtime_review_reason": "offline_specs_and_synthetic_glue_only_no_official_online_attempt",
+    "filter_coverage_sha256": "7a329a2cb7562a834aab16a816d8d560801cf5a80db6a0551db97b6646310c36"
+  },
+  "history": [
+    {
+      "at": "2026-11-20T16:31:12.565538+08:00",
+      "event": "candidate_from_saved_jl1_evidence",
+      "batch": "JL2-B19",
+      "original_count": 1,
+      "new_business_requests": 0,
+      "official_attempt_id": null,
+      "state_reason": "candidate_until_official_attempt_and_boundaries_pass"
+    },
+    {
+      "at": "2026-11-20T16:32:45.307405+08:00",
+      "event": "offline_original_replay",
+      "batch": "JL2-B19",
+      "official_attempt_id": null,
+      "website_requests": 0,
+      "receipt_sha256": "29f090d1d2f99bd97acbd8e4db78a7c2bf3593d5181454a17bd95436f28e1fce",
+      "decoded_originals": 1,
+      "rejected_originals": 0,
+      "raw_sha256": [
+        "d7d3ec26268ebe5374412e693fa5dc20b4b4dd7728d65e4deef0ff46fbfe2770"
+      ],
+      "parsed_sha256": [
+        "bc57d95d3cd1a3f7baf82996190d2bc08d4616a6443d00c554be42377424f60e"
+      ],
+      "source_fields_preserved": true,
+      "matching_saved_tables": 0,
+      "mismatching_row_counts": 0,
+      "table_comparisons": [
+        {
+          "source_sha256": "d7d3ec26268ebe5374412e693fa5dc20b4b4dd7728d65e4deef0ff46fbfe2770",
+          "snapshot_sha256": "7f4723f6e570fd073e97531b36613f540bb9a9250d8a63b8cb7480599eb0b0f2",
+          "source_rows": 0,
+          "visible_data_rows": 0,
+          "row_count_match": true,
+          "all_mapped_values_match": false,
+          "mapped_columns": 0,
+          "reason": "column_mapping_pending",
+          "semantic_acceptance_complete": false
+        },
+        {
+          "source_sha256": "d7d3ec26268ebe5374412e693fa5dc20b4b4dd7728d65e4deef0ff46fbfe2770",
+          "snapshot_sha256": "5bcd9f1eb5a891d3ed95bbbcd77e49d89486fe7a798961941a5816cdd0e7fedf",
+          "source_rows": 0,
+          "visible_data_rows": 0,
+          "row_count_match": true,
+          "all_mapped_values_match": false,
+          "mapped_columns": 0,
+          "reason": "column_mapping_pending",
+          "semantic_acceptance_complete": false
+        }
+      ],
+      "screenshots": [
+        {
+          "kind": "full",
+          "sha256": "cb4d8ffa6168480bb1bd9140380a5dd942cbcc669cf9424cf5a4310d5c13c268",
+          "hash_match": true
+        },
+        {
+          "kind": "area",
+          "sha256": "8f08de7a0079c8f0bb9a88e84305c1cfd9d4fd1c39cce6f80543b3e9879532db",
+          "hash_match": true
+        }
+      ],
+      "unit_state": "original_ui_headers_retained_no_unit_inference",
+      "sum_state": "per_field_arithmetic_in_private_audit_not_semantic_total_acceptance",
+      "null_zero_state": "original_fields_and_missing_keys_preserved",
+      "boundaries": "offline_saved_evidence_only_online_pending",
+      "lifecycle_status": "candidate"
+    },
+    {
+      "at": "2026-11-22T23:43:22+08:00",
+      "event": "enabled",
+      "force_reason": "剩下的直接全部加进去跑"
+    }
+  ]
+}

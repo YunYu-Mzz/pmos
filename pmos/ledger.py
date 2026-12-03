@@ -92,6 +92,9 @@ CREATE TABLE IF NOT EXISTS owner_handoff(
 CREATE TABLE IF NOT EXISTS handoff_scope_extensions(
   id INTEGER PRIMARY KEY AUTOINCREMENT,order_json TEXT NOT NULL,seeded_json TEXT NOT NULL,
   approval TEXT NOT NULL,receipt_sha256 TEXT NOT NULL,granted_at REAL NOT NULL);
+CREATE TABLE IF NOT EXISTS retired_scope(
+  id INTEGER PRIMARY KEY AUTOINCREMENT,dataset TEXT NOT NULL UNIQUE,alias_of TEXT NOT NULL,
+  reason TEXT NOT NULL,approval TEXT NOT NULL,receipt_sha256 TEXT NOT NULL,retired_at REAL NOT NULL);
 CREATE TABLE IF NOT EXISTS released_attempts(
   attempt_id INTEGER PRIMARY KEY,approval TEXT NOT NULL,released_at REAL NOT NULL);
 CREATE TABLE IF NOT EXISTS late_legacy_imports(
@@ -117,10 +120,16 @@ def validate_ledger_path(path: Path | str) -> Path:
 
 
 class Ledger:
-    def __init__(self, path: Path | str, clock=time.time):
+    def __init__(self, path: Path | str, clock=time.time, *, read_only=False, immutable=False):
         self.path = validate_ledger_path(path)
-        self.path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
         self.clock = clock
+        if read_only:
+            query = "?mode=ro&immutable=1" if immutable else "?mode=ro"
+            self.db = sqlite3.connect(self.path.as_uri() + query, uri=True, isolation_level=None, timeout=0.1)
+            self.db.row_factory = sqlite3.Row
+            self.db.execute("PRAGMA query_only=ON")
+            return
+        self.path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
         self.db = sqlite3.connect(self.path, isolation_level=None, timeout=30)
         self.db.row_factory = sqlite3.Row
         self.db.execute("PRAGMA journal_mode=WAL")
@@ -142,6 +151,8 @@ class Ledger:
 
     # -- tasks ------------------------------------------------------------
     def seed(self, dataset: str, periods: Iterable[str], scope: str = "") -> int:
+        if self._is_retired(dataset):
+            return 0
         now = self.clock()
         rows = [(dataset, period, scope, now, now) for period in periods]
         self.db.execute("BEGIN IMMEDIATE")
@@ -165,6 +176,8 @@ class Ledger:
         transaction that queues their files, so a crash cannot lose them.
         """
         import json
+        if self._is_retired(dataset):
+            return set(), 0
         ids = sorted(set(record_ids))
         now = self.clock()
         added = 0
@@ -208,13 +221,18 @@ class Ledger:
                     " status='saved', artifact_sha256=excluded.artifact_sha256, updated_at=excluded.updated_at",
                     (dataset, period, scope, sha256, now, now))
 
-    def next_task(self, datasets: list[str], *, newest: str | None = None, oldest: str | None = None) -> sqlite3.Row | None:
+    def next_task(self, datasets: list[str], *, newest: str | None = None, oldest: str | None = None,
+                  exclude_reason: str | None = None) -> sqlite3.Row | None:
         """First pending task of the first dataset that has one; newest period first (none after ``newest`` or before ``oldest``)."""
         for dataset in datasets:
+            if self._is_retired(dataset):
+                continue
             row = self.db.execute("SELECT * FROM tasks WHERE dataset=? AND status='pending'"
                                   + (" AND period<=?" if newest else "") + (" AND period>=?" if oldest else "")
+                                  + (" AND reason IS NOT ?" if exclude_reason else "")
                                   + " ORDER BY period DESC, scope LIMIT 1",
-                                  (dataset, *([newest] if newest else []), *([oldest] if oldest else []))).fetchone()
+                                  (dataset, *([newest] if newest else []), *([oldest] if oldest else []),
+                                   *([exclude_reason] if exclude_reason else []))).fetchone()
             if row is not None:
                 return row
         return None
@@ -226,6 +244,8 @@ class Ledger:
 
     def seed_option_periods(self, dataset: str, periods: Iterable[str]) -> None:
         """Schedule one options inventory per day, without a Cartesian task product."""
+        if self._is_retired(dataset):
+            return
         self.db.execute("BEGIN IMMEDIATE")
         try:
             self.db.executemany("INSERT OR IGNORE INTO period_options(dataset,period,updated_at) VALUES(?,?,?)",
@@ -246,6 +266,8 @@ class Ledger:
         No task is marked empty/skipped just because the UI did not list it.
         """
         import json
+        if self._is_retired(dataset):
+            return
         state = 'review' if reason else 'ready'
         keys = sorted(set(scopes)) if not reason else []
         now = self.clock()
@@ -265,6 +287,8 @@ class Ledger:
 
     def next_date_scoped_task(self, dataset: str, *, newest=None, oldest=None):
         """Newest unfinished listed day; unlisted pending tasks do not monopolize it."""
+        if self._is_retired(dataset):
+            return None
         row = self.db.execute("SELECT p.* FROM period_options p WHERE p.dataset=?"
                               + (" AND p.period<=?" if newest else '') + (" AND p.period>=?" if oldest else '')
                               + " AND (p.state='pending' OR (p.state='ready' AND EXISTS("
@@ -298,9 +322,11 @@ class Ledger:
                     sha256: str | None = None, reason: str | None = None) -> None:
         if status not in TASK_STATUSES or status == "pending":
             raise ValueError("task_status_invalid")
-        cursor = self._write("UPDATE tasks SET status=?, artifact_sha256=COALESCE(?, artifact_sha256), reason=?,"
-                             " attempts=attempts+1, updated_at=? WHERE dataset=? AND period=? AND scope=?",
-                             (status, sha256, reason, self.clock(), dataset, period, scope))
+        # Permit the caller to commit a receipt and this settlement together.
+        write = self.db.execute if self.db.in_transaction else self._write
+        cursor = write("UPDATE tasks SET status=?, artifact_sha256=COALESCE(?, artifact_sha256), reason=?,"
+                       " attempts=attempts+1, updated_at=? WHERE dataset=? AND period=? AND scope=?",
+                       (status, sha256, reason, self.clock(), dataset, period, scope))
         if cursor.rowcount != 1:
             raise ValueError("task_missing")
 
@@ -330,7 +356,9 @@ class Ledger:
         return result
 
     # -- attempts ---------------------------------------------------------
-    def begin(self, kind: str, dataset: str | None = None, period: str | None = None, scope: str = "", *, identity=None, watch_authorized=False) -> int:
+    def begin(self, kind: str, dataset: str | None = None, period: str | None = None, scope: str = "", *, identity=None,
+              watch_authorized=False, sampling_recheck=None, day_recollect=None, jilin_retry_after=None,
+              jilin_empty_recheck=None) -> int:
         if kind == "watch" and not watch_authorized:
             raise ValueError("publication_watch_not_authorized")
         if kind not in ATTEMPT_KINDS:
@@ -351,7 +379,26 @@ class Ledger:
                 if owner and tuple(owner) != (identity.province, identity.account_alias):
                     raise ValueError("ledger_province_account_mismatch")
                 self.db.execute("INSERT OR IGNORE INTO migration_owner VALUES(1,?,?)", (identity.province, identity.account_alias))
-            if identity and kind in ("collect", "sample") and self.consumed_identity(identity.key):
+            if jilin_empty_recheck is not None:
+                from . import production_jilin_empty_recheck
+                if any(purpose is not None for purpose in (sampling_recheck, day_recollect, jilin_retry_after)):
+                    raise ValueError("conflicting_collection_purposes")
+                production_jilin_empty_recheck.authorize_attempt(self, kind, dataset, period, scope, identity, jilin_empty_recheck)
+            elif jilin_retry_after is not None:
+                from . import production_jilin_list_retry
+                if sampling_recheck is not None:
+                    raise ValueError("conflicting_collection_purposes")
+                previous_sha256 = production_jilin_list_retry.authorize(
+                    self, jilin_retry_after, kind, dataset, period, scope, identity, day_recollect)
+            elif day_recollect is not None:
+                if sampling_recheck is not None:
+                    raise ValueError("conflicting_collection_purposes")
+                from . import production_jilin_recollect
+                previous_sha256 = production_jilin_recollect.authorize_attempt(
+                    self, kind, dataset, period, scope, identity, day_recollect)
+            if (sampling_recheck is None and day_recollect is None and jilin_retry_after is None and jilin_empty_recheck is None
+                    and identity and kind in ("collect", "sample")
+                    and self.consumed_identity(identity.key)):
                 raise ValueError("business_identity_already_consumed")
             if identity and kind in ("collect", "sample") and identity.file_key and self.consumed_file(identity.file_key):
                 raise ValueError("business_file_already_consumed")
@@ -359,6 +406,9 @@ class Ledger:
                     "SELECT 1 FROM attempt_identities i JOIN attempts a ON a.id=i.attempt_id "
                     "WHERE i.identity_key=? AND a.kind='observe' AND a.outcome!='not_sent' LIMIT 1", (identity.key,)).fetchone()):
                 raise ValueError("observation_round_already_consumed_or_identity_missing")
+            if sampling_recheck is not None:
+                from . import production_recheck
+                snapshot = production_recheck.authorize_attempt(self, kind, dataset, period, scope, identity, sampling_recheck)
             cursor = self.db.execute("INSERT INTO attempts(kind,dataset,period,scope,started_at) VALUES(?,?,?,?,?)",
                                      (kind, dataset, period, scope, self.clock()))
             attempt = int(cursor.lastrowid)
@@ -366,6 +416,15 @@ class Ledger:
                 self.db.execute("INSERT INTO attempt_identities VALUES(?,?,?)", (attempt, identity.key, document))
                 if kind in BUDGET_KINDS and identity.file_key:
                     self.claim_file(identity.file_key, identity.key, attempt)
+            if sampling_recheck is not None:
+                production_recheck.reserve(self, identity.key, sampling_recheck, snapshot, attempt)
+            if day_recollect is not None:
+                from . import production_jilin_recollect
+                production_jilin_recollect.reserve(self, day_recollect, identity, previous_sha256, attempt)
+            if jilin_retry_after is not None:
+                production_jilin_list_retry.link(self, jilin_retry_after, attempt)
+            if jilin_empty_recheck is not None:
+                production_jilin_empty_recheck.reserve(self, jilin_empty_recheck, identity, attempt)
             self.db.execute("COMMIT")
             return attempt
         except BaseException:
@@ -394,6 +453,22 @@ class Ledger:
         return self.db.execute("SELECT 1 FROM migration_sources LIMIT 1").fetchone() is not None
 
     # -- owner handoff ----------------------------------------------------
+    def _table_exists(self, name: str) -> bool:
+        return self.db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?", (name,)).fetchone() is not None
+
+    def _is_retired(self, dataset: str) -> bool:
+        return self._table_exists("retired_scope") and self.db.execute(
+            "SELECT 1 FROM retired_scope WHERE dataset=? LIMIT 1", (dataset,)).fetchone() is not None
+
+    def _retired_rows(self) -> list[sqlite3.Row]:
+        if not self._table_exists("retired_scope"):
+            return []
+        return list(self.db.execute("SELECT dataset,alias_of,reason,approval,receipt_sha256,retired_at "
+                                    "FROM retired_scope ORDER BY id"))
+
+    def retired_datasets(self) -> set[str]:
+        return {row["dataset"] for row in self._retired_rows()}
+
     def handoff(self) -> dict | None:
         """The receipt, with the latest approved scope extension applied.
 
@@ -412,13 +487,17 @@ class Ledger:
                                     " ORDER BY id DESC LIMIT 1").fetchone()
         if extension:
             value.update(scope=json.loads(extension["order_json"]), seeded=json.loads(extension["seeded_json"]))
+        retired = self._retired_rows()
+        retired_names = {row["dataset"] for row in retired}
+        value["scope"] = [name for name in value["scope"] if name not in retired_names]
+        value["seeded"] = [name for name in value["seeded"] if name not in retired_names]
+        value["retired"] = [{"dataset": row["dataset"], "alias_of": row["alias_of"]} for row in retired]
         return value
 
     def extend_scope(self, order: list[str], seeded: list[str], approval: str) -> dict:
-        """Record a user-approved scope extension: the full collection order and the daily-seeded datasets.
+        """Record a user-approved scope extension and compare it with the effective scope.
 
-        Nothing ever leaves the scope or the seeded set: each extension must
-        contain the previous one. The receipt itself never changes.
+        Retired datasets are permanent exclusions. The receipt itself never changes.
         """
         import json
         if (not isinstance(order, list) or not order or len(set(order)) != len(order)
@@ -433,6 +512,9 @@ class Ledger:
             current = self.handoff()
             if current is None:
                 raise ValueError("handoff_extension_requires_a_handoff")
+            retired = self.retired_datasets()
+            if retired.intersection(order) or retired.intersection(seeded):
+                raise ValueError("scope_dataset_retired")
             if not set(current["scope"]) <= set(order):
                 raise ValueError("scope_extension_cannot_remove_datasets")
             if not set(current["seeded"]) <= set(seeded):
@@ -445,6 +527,93 @@ class Ledger:
             self.db.execute("ROLLBACK")
             raise
         return {"scope": len(order), "seeded": len(seeded), "added": sorted(set(order) - set(current["scope"]))}
+
+    def retire_scope(self, retire: list[dict], approval: str, *, in_flight: Iterable[str] | None = None) -> dict:
+        """Permanently remove approved duplicate datasets from the effective handoff scope.
+
+        All validation happens before the first insert or task update. The retirement
+        rows are append-only and the handoff receipt remains unchanged.
+        """
+        import json
+        if not isinstance(retire, list) or not retire:
+            raise ValueError("scope_retirement_plan_invalid")
+        if not isinstance(approval, str) or not approval.strip():
+            raise ValueError("scope_retirement_approval_required")
+        entries = []
+        datasets = []
+        for entry in retire:
+            if not isinstance(entry, dict):
+                raise ValueError("scope_retirement_plan_invalid")
+            dataset, alias_of, reason = (entry.get("dataset"), entry.get("alias_of"), entry.get("reason"))
+            if (not isinstance(dataset, str) or not dataset.strip()
+                    or not isinstance(alias_of, str) or not alias_of.strip()
+                    or not isinstance(reason, str) or not reason.strip()):
+                raise ValueError("scope_retirement_plan_invalid")
+            if dataset in datasets:
+                raise ValueError("scope_retirement_duplicate_dataset")
+            datasets.append(dataset)
+            entries.append({"dataset": dataset, "alias_of": alias_of, "reason": reason})
+        if in_flight is None:
+            cursor_datasets = set()
+            cursor_path = self.path.parent / "state" / "page_cursor.json"
+            if cursor_path.is_file():
+                try:
+                    cursor = json.loads(cursor_path.read_text(encoding="utf-8"))
+                except (OSError, ValueError):
+                    raise ValueError("scope_retirement_cursor_unreadable") from None
+                if isinstance(cursor, dict) and isinstance(cursor.get("dataset"), str):
+                    cursor_datasets.add(cursor["dataset"])
+        else:
+            cursor_datasets = {name for name in in_flight if isinstance(name, str)}
+        self.db.execute("BEGIN IMMEDIATE")
+        try:
+            current = self.handoff()
+            if current is None:
+                raise ValueError("scope_retirement_requires_a_handoff")
+            scope = set(current["scope"])
+            retired = self.retired_datasets()
+            for entry in entries:
+                dataset, alias_of = entry["dataset"], entry["alias_of"]
+                if dataset in retired:
+                    raise ValueError("scope_dataset_retired")
+                if dataset not in scope:
+                    raise ValueError("scope_dataset_outside_effective_scope")
+                if alias_of not in scope:
+                    raise ValueError("scope_alias_outside_effective_scope")
+                if alias_of in datasets:
+                    raise ValueError("scope_alias_retired_together")
+                if cursor_datasets and dataset in cursor_datasets:
+                    raise ValueError("scope_retirement_in_flight_cursor")
+                pending = self.db.execute(
+                    "SELECT 1 FROM attempts WHERE dataset=? AND outcome='pending' LIMIT 1", (dataset,)).fetchone()
+                if pending is None and self._table_exists("production_requests"):
+                    pending = self.db.execute(
+                        "SELECT 1 FROM production_requests p JOIN attempts a ON a.id=p.attempt_id "
+                        "WHERE a.dataset=? AND p.outcome='pending' LIMIT 1", (dataset,)).fetchone()
+                if pending is not None:
+                    raise ValueError("scope_retirement_unsettled_attempt")
+            receipt = current["receipt_sha256"]
+            now = self.clock()
+            for entry in entries:
+                self.db.execute(
+                    "INSERT INTO retired_scope(dataset,alias_of,reason,approval,receipt_sha256,retired_at) "
+                    "VALUES(?,?,?,?,?,?)",
+                    (entry["dataset"], entry["alias_of"], entry["reason"], approval, receipt, now))
+                self.db.execute(
+                    "UPDATE tasks SET status='skipped',reason=?,updated_at=? "
+                    "WHERE dataset=? AND status='pending'",
+                    (f"retired_scope:{entry['alias_of']}", now, entry["dataset"]))
+            self.db.execute("COMMIT")
+        except BaseException:
+            if self.db.in_transaction:
+                self.db.execute("ROLLBACK")
+            raise
+        handoff = self.handoff()
+        return {"retired": entries, "scope": len(handoff["scope"]), "seeded": len(handoff["seeded"]),
+                "skipped": self.db.execute(
+                    "SELECT COUNT(*) FROM tasks WHERE status='skipped' AND reason LIKE 'retired_scope:%' "
+                    "AND dataset IN (" + ",".join("?" * len(datasets)) + ")", tuple(datasets)).fetchone()[0],
+                "receipt_sha256": receipt}
 
     def import_late_legacy(self, source_id: str, snapshot_sha256: str, rows: list[tuple], approval: str,
                            *, states: dict | None = None) -> dict:
@@ -664,6 +833,8 @@ class Ledger:
         # proven never sent (not_sent): it reached no website.
         if self.db.execute("SELECT 1 FROM owner_handoff").fetchone() is None:
             return 0
+        if self.db.execute("SELECT 1 FROM sqlite_master WHERE name='production_budget' AND type='table'").fetchone():
+            return self.db.execute("SELECT used FROM production_budget WHERE singleton=1").fetchone()[0]
         return self.db.execute("SELECT COUNT(*) FROM attempts WHERE outcome IS NULL OR outcome!='not_sent'").fetchone()[0]
 
     def legacy_file_tombstone(self, file_key: str) -> bool:

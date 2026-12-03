@@ -1,0 +1,644 @@
+{
+  "id": "JL291",
+  "name": "日前市场阻塞价格",
+  "status": "enabled",
+  "period": {
+    "kind": "day",
+    "start": "2026-01-01",
+    "end": "today"
+  },
+  "request": {
+    "transport": "component",
+    "method": "POST",
+    "frame": "/pxf-newSpottrade-out/#/pxf-newSpottrade-out/rqsczsjg",
+    "existing_frame_only": true,
+    "path": "/px-spottrade-sn-out/spottradeGeneral/queryList",
+    "component": "*",
+    "match": {
+      "__pmosJilinDataset": "JL291"
+    },
+    "match_request_body": {
+      "date": "{date}"
+    },
+    "call": "__pmosJilinQuery",
+    "args": [
+      "{date}",
+      1,
+      200
+    ],
+    "prepare": [
+      {
+        "script": "jilin_bind_query",
+        "args": {
+          "dataset": "JL291",
+          "title": "日前市场阻塞价格",
+          "component": null,
+          "route": "/pxf-newSpottrade-out/rqsczsjg",
+          "periodKind": "day",
+          "preparePeriod": "{date}",
+          "preparePageSize": 200,
+          "maxPageSize": 200,
+          "dateLabels": [
+            "选择日期"
+          ],
+          "dateInputCount": 1,
+          "pending": false
+        }
+      }
+    ],
+    "pagination": {
+      "page": "args.1",
+      "page_size": 200,
+      "first_page": 1,
+      "records": "data.records",
+      "total": "data.total",
+      "max_pages": 10000
+    }
+  },
+  "response": {
+    "kind": "json"
+  },
+  "source": {
+    "schema": "jilin-dataset-source/1",
+    "batch": "JL2-B06",
+    "menu_path": [
+      "信息披露",
+      "省内现货信息披露",
+      "日前市场阻塞价格"
+    ],
+    "alias_source_menu_path": null,
+    "menu_identity_sha256": "f520eaf80a2a242961e7fc5aa928f128e2d84c648c4aba6841f616b443d32bdb",
+    "alias_of": null,
+    "possible_alias_of": [],
+    "originals": [
+      {
+        "sha256": "45ef3376f3d9c8d64d1646cf49bed93cb276619f1102c7376329b8ff09201acd",
+        "file": "evidence/snapshots/raw/45ef3376f3d9c8d64d1646cf49bed93cb276619f1102c7376329b8ff09201acd.bin",
+        "path": "/px-spottrade-sn-out/spottradeGeneral/queryList"
+      },
+      {
+        "sha256": "16cb93ae6224843d898748864600d562251d793066766fb2abb4cc6dd9e6816c",
+        "file": "evidence/snapshots/raw/16cb93ae6224843d898748864600d562251d793066766fb2abb4cc6dd9e6816c.bin",
+        "path": "/px-spottrade-sn-out/spottradeGeneral/queryList"
+      },
+      {
+        "sha256": "c7e76805b606adee66f98dbd3df06607ab78ed7edeedff0c54bf9d655a284737",
+        "file": "evidence/snapshots/raw/c7e76805b606adee66f98dbd3df06607ab78ed7edeedff0c54bf9d655a284737.bin",
+        "path": "/px-spottrade-sn-out/spottradeGeneral/queryList"
+      },
+      {
+        "sha256": "b8a6aefd629414cb7a4fec277fece0423ad88a502e76690bd5330b4dbf9a4737",
+        "file": "evidence/snapshots/raw/b8a6aefd629414cb7a4fec277fece0423ad88a502e76690bd5330b4dbf9a4737.bin",
+        "path": "/px-spottrade-sn-out/spottradeGeneral/queryList"
+      },
+      {
+        "sha256": "d7845f2394cdeffd1eb205766f4b0cc182552272a9b45a7309c5e42107e88e9c",
+        "file": "evidence/snapshots/raw/d7845f2394cdeffd1eb205766f4b0cc182552272a9b45a7309c5e42107e88e9c.bin",
+        "path": "/px-spottrade-sn-out/spottradeGeneral/queryList"
+      },
+      {
+        "sha256": "cb7a25603187ecc8390dc23a320cbaa5b2580088ff196c0048a8f8d2a0cd2ddc",
+        "file": "evidence/snapshots/raw/cb7a25603187ecc8390dc23a320cbaa5b2580088ff196c0048a8f8d2a0cd2ddc.bin",
+        "path": "/px-spottrade-sn-out/spottradeGeneral/queryList"
+      }
+    ],
+    "primary_sha256": "c7e76805b606adee66f98dbd3df06607ab78ed7edeedff0c54bf9d655a284737",
+    "screenshots": [
+      {
+        "kind": "full",
+        "file": "evidence/screenshots/menu_f520eaf80a2a2429/landing_full.png",
+        "sha256": "8199a2c4e387ff526dd32e32135c7356c227edbbba72c683a553c69f00c3e09b",
+        "matches_sha256": true
+      },
+      {
+        "kind": "area",
+        "file": "evidence/screenshots/menu_f520eaf80a2a2429/landing_area.png",
+        "sha256": "c608c8c62b350db1a208d5d12e694919a79a0588d7f9e844372bddc200661205",
+        "matches_sha256": true
+      }
+    ],
+    "snapshot": null,
+    "parser": "pmos.adapters.jilin.decode",
+    "decoder_contract": {
+      "kind": "json",
+      "response_period_fields": [
+        "date"
+      ],
+      "response_period_format": "iso_day",
+      "shape": "mybatis_page",
+      "status_field": "code",
+      "success_statuses": [
+        0,
+        "0",
+        200,
+        "200"
+      ],
+      "required_row_fields": [
+        "date",
+        "name",
+        "value"
+      ],
+      "allow_null_empty_list": false,
+      "allow_zero_reported_pages": false,
+      "nonempty_schema_observed": true
+    },
+    "reused_parser": "jilin.mybatis",
+    "reuse_reason": "山西/冀北原解析器要求 data.list；吉林现货实际为 data.records/current/size，需显式容器适配。",
+    "period_start_basis": "requested_window_not_verified_earliest_nonempty",
+    "requested_window_start": "2026-01-01",
+    "earliest_nonempty_verified": false,
+    "scope_strategy": "native_default_all_no_cartesian_product",
+    "options_from_native_component": true,
+    "native_filter_request_binding": {
+      "filter_1": "point"
+    },
+    "native_filter_default_absent": true,
+    "real_option_values_in_git": false,
+    "all_options_verified": true,
+    "filter_coverage_sha256": "3f5e8c647311eaf9ba39e299d0fb18618581d708ff0a6948af4026b563fd1f46",
+    "download_candidates_only": false,
+    "attachment_runtime_implemented": null,
+    "cost_estimate": {
+      "basis": "constant_sample_density_scenario_not_annual_observation",
+      "sample_total_rows": 55584,
+      "default_page_requests": 1801116,
+      "deduplicated_requests": 1801116,
+      "spacing_seconds": 1801115,
+      "spacing_days": 20.84624,
+      "max_native_page_size_scenario_requests": 90072,
+      "max_page_scenario_proven": false,
+      "attachment_references_updated_in_2026": null,
+      "attachments_download_cost": null,
+      "verified_capacity": 200,
+      "observed_rows_range": [
+        55584,
+        55584
+      ],
+      "verified_capacity_density_requests_range": [
+        90072,
+        90072
+      ],
+      "not_full_history_total": true
+    },
+    "ui_headers": [
+      "序号",
+      "数据类型",
+      "日期",
+      "时段",
+      "阻塞价格"
+    ],
+    "lifecycle": {
+      "official_attempt_id": null,
+      "sampled": false,
+      "verified": false,
+      "reason": "official_sample_gate_closed_offline_replay_is_not_an_attempt"
+    },
+    "pending": [
+      "official_attempt_gate_closed",
+      "earliest_nonempty_date_pending",
+      "all_options_boundary_pending",
+      "date_change_vs_query_event_single_request_binding_pending",
+      "complete_cross_page_runtime_binding_pending",
+      "runtime_native_glue_online_verification_pending"
+    ],
+    "formal_cli_decoder_routing": "pending_common_owner_review_no_public_code_changed",
+    "runtime_reviewed": false,
+    "runtime_review_reason": "offline_specs_and_synthetic_glue_only_no_official_online_attempt",
+    "max_native_page_size_verified": 200
+  },
+  "history": [
+    {
+      "at": "2026-11-20T16:14:03.551239+08:00",
+      "event": "candidate_from_saved_jl1_evidence",
+      "batch": "JL2-B06",
+      "original_count": 5,
+      "new_business_requests": 0,
+      "official_attempt_id": null,
+      "state_reason": "candidate_until_official_attempt_and_boundaries_pass"
+    },
+    {
+      "at": "2026-11-20T16:14:09.380194+08:00",
+      "event": "offline_original_replay",
+      "batch": "JL2-B06",
+      "official_attempt_id": null,
+      "website_requests": 0,
+      "receipt_sha256": "07f854644d70173788e5765a184ed7934aa7755966ab0bec3b7ce82e73c6777b",
+      "decoded_originals": 5,
+      "rejected_originals": 0,
+      "raw_sha256": [
+        "45ef3376f3d9c8d64d1646cf49bed93cb276619f1102c7376329b8ff09201acd",
+        "16cb93ae6224843d898748864600d562251d793066766fb2abb4cc6dd9e6816c",
+        "c7e76805b606adee66f98dbd3df06607ab78ed7edeedff0c54bf9d655a284737",
+        "b8a6aefd629414cb7a4fec277fece0423ad88a502e76690bd5330b4dbf9a4737",
+        "d7845f2394cdeffd1eb205766f4b0cc182552272a9b45a7309c5e42107e88e9c"
+      ],
+      "parsed_sha256": [
+        "29a11e9ad5c341c4de1d39654e8f738453189f4e7c85b90d594616dbcec617ea",
+        "b52c91e8221ed45700a2a44e3e4e9ae2b380fcca641cbd192bab74e57619872f",
+        "124ede791ea31191939f7a1cde6ea555dc271d8c4f18e4b5ba6ee48a87547f66",
+        "22befd1976bf62fadfff3e515114e1daa93d3fe4b2a48bb940473038471c24e5",
+        "ce484f3ba1473d60dcbcdc6aaec9653799b026da7aec1dfa06bfaf7894316c2b"
+      ],
+      "source_fields_preserved": true,
+      "matching_saved_tables": 3,
+      "mismatching_row_counts": 0,
+      "table_comparisons": [
+        {
+          "source_sha256": "45ef3376f3d9c8d64d1646cf49bed93cb276619f1102c7376329b8ff09201acd",
+          "snapshot_sha256": "f6601c69ecaad6f3485dfafd1460d139b27cf0ebe479add5145770fae9df86af",
+          "source_rows": 10,
+          "visible_data_rows": 10,
+          "row_count_match": true,
+          "mapped_columns": 2,
+          "matching_rows": 10,
+          "first_row_match": true,
+          "last_row_match": true,
+          "all_mapped_values_match": true,
+          "unmapped_columns": 3,
+          "semantic_acceptance_complete": false
+        },
+        {
+          "source_sha256": "16cb93ae6224843d898748864600d562251d793066766fb2abb4cc6dd9e6816c",
+          "snapshot_sha256": "bd62f1d3fb775e705bd5dc1a7e3e16eb3cd8451c40ca0fdce4fbbde4947a9a32",
+          "source_rows": 10,
+          "visible_data_rows": 10,
+          "row_count_match": true,
+          "mapped_columns": 2,
+          "matching_rows": 10,
+          "first_row_match": true,
+          "last_row_match": true,
+          "all_mapped_values_match": true,
+          "unmapped_columns": 3,
+          "semantic_acceptance_complete": false
+        },
+        {
+          "source_sha256": "c7e76805b606adee66f98dbd3df06607ab78ed7edeedff0c54bf9d655a284737",
+          "snapshot_sha256": "af78a3ef22e9fafdd1a6e2514d0192d3b524b82c3875087b1679d4e416187c1c",
+          "source_rows": 4,
+          "visible_data_rows": 4,
+          "row_count_match": true,
+          "mapped_columns": 2,
+          "matching_rows": 4,
+          "first_row_match": true,
+          "last_row_match": true,
+          "all_mapped_values_match": true,
+          "unmapped_columns": 3,
+          "semantic_acceptance_complete": false
+        },
+        {
+          "source_sha256": "b8a6aefd629414cb7a4fec277fece0423ad88a502e76690bd5330b4dbf9a4737",
+          "snapshot_sha256": "f74978e31605442dabb1a4ca2bae719496c5fe8a53d74fea2b6bdbde3c16aed6",
+          "source_rows": 0,
+          "visible_data_rows": 0,
+          "row_count_match": true,
+          "all_mapped_values_match": false,
+          "mapped_columns": 0,
+          "reason": "column_mapping_pending",
+          "semantic_acceptance_complete": false
+        },
+        {
+          "source_sha256": "d7845f2394cdeffd1eb205766f4b0cc182552272a9b45a7309c5e42107e88e9c",
+          "snapshot_sha256": "f7db9c8d574f3f8922e33e834f23cef806b7fb5734c9bcd5ca54ae5d5994e66c",
+          "source_rows": 0,
+          "visible_data_rows": 0,
+          "row_count_match": true,
+          "all_mapped_values_match": false,
+          "mapped_columns": 0,
+          "reason": "column_mapping_pending",
+          "semantic_acceptance_complete": false
+        }
+      ],
+      "screenshots": [
+        {
+          "kind": "full",
+          "sha256": "8199a2c4e387ff526dd32e32135c7356c227edbbba72c683a553c69f00c3e09b",
+          "hash_match": true
+        },
+        {
+          "kind": "area",
+          "sha256": "c608c8c62b350db1a208d5d12e694919a79a0588d7f9e844372bddc200661205",
+          "hash_match": true
+        }
+      ],
+      "unit_state": "original_ui_headers_retained_no_unit_inference",
+      "sum_state": "per_field_arithmetic_in_private_audit_not_semantic_total_acceptance",
+      "null_zero_state": "original_fields_and_missing_keys_preserved",
+      "boundaries": "offline_saved_evidence_only_online_pending",
+      "lifecycle_status": "candidate"
+    },
+    {
+      "at": "2026-11-20T10:20:50.746+00:00",
+      "event": "jl2b_observe_gate_boundaries",
+      "business_requests": 5,
+      "approval": "同意吉林写代码阶段补抽样证据，每个指标不超过10个业务请求，合计不超过1500",
+      "official_attempt_id": null,
+      "status": "candidate",
+      "options": {
+        "file": "evidence/jl2b_20261120/options/JL291/2026-11-20T102023351+0000.json",
+        "sha256": "694b2b64be99ca3fa375b4dedab4c3c9b8d8918cfe3f6f853e438b02e8e72b6f",
+        "buttons": [
+          "查询"
+        ],
+        "page_sizes": [
+          [
+            10,
+            50,
+            100,
+            200
+          ]
+        ],
+        "option_controls": [
+          {
+            "count": 96
+          }
+        ]
+      },
+      "earliest_nonempty_proofs": [],
+      "period_observations": [
+        {
+          "date": "2026-01-01",
+          "sha256": "d7845f2394cdeffd1eb205766f4b0cc182552272a9b45a7309c5e42107e88e9c",
+          "total": 0,
+          "basis": "fresh_native_query_empty",
+          "result": "empty"
+        }
+      ],
+      "observations": [
+        {
+          "purpose": "opened",
+          "selected_dates": [
+            "2026-11-20"
+          ],
+          "source_sha256": "45ef3376f3d9c8d64d1646cf49bed93cb276619f1102c7376329b8ff09201acd",
+          "source_rows": 10,
+          "source_total": 55584,
+          "source_page": 1,
+          "source_page_size": 10,
+          "snapshot": {
+            "file": "evidence/jl2b_20261120/results/JL291/2026-11-20T102021084+0000-opened/snapshot.json",
+            "sha256": "aaf11ab908299b0e87b7360bf73250bef5f9ecfbd35ac06af9aa3384306d92f0"
+          },
+          "screenshots": [
+            {
+              "kind": "result_full",
+              "file": "evidence/jl2b_20261120/results/JL291/2026-11-20T102021084+0000-opened/result_full.png",
+              "sha256": "cb82ffde35962d0b2beeb7be176e40ab2af5af21b188305dc8c042d248e3a371",
+              "hash_match": true,
+              "registered": true
+            },
+            {
+              "kind": "result_area",
+              "file": "evidence/jl2b_20261120/results/JL291/2026-11-20T102021084+0000-opened/result_area.png",
+              "sha256": "c608c8c62b350db1a208d5d12e694919a79a0588d7f9e844372bddc200661205",
+              "hash_match": true,
+              "registered": true
+            }
+          ],
+          "table_counts": [
+            10
+          ],
+          "action": {
+            "_line": 7410,
+            "at": "2026-11-20T10:20:03.687+00:00"
+          },
+          "request": {
+            "at": "2026-11-20T10:20:04.981+00:00",
+            "sequence": 2,
+            "method": "POST",
+            "line": 7418,
+            "response_at": "2026-11-20T10:20:14.019+00:00",
+            "response_line": 7420,
+            "snapshot_line": 7419,
+            "elapsed_seconds": 9.038
+          },
+          "verification": {
+            "fresh": true,
+            "screenshot_pair": true,
+            "snapshot_hash_match": true,
+            "rows_match": true,
+            "mapped_values": true,
+            "mapped_columns": 2,
+            "matching_rows": 10,
+            "pagination_match": true,
+            "pagination_basis": "ui_total_and_size",
+            "bound": true,
+            "date": null,
+            "date_basis": null,
+            "ui_date_positive": false,
+            "display_normalization": null,
+            "last_page": false,
+            "nondefault": false,
+            "capacity": 10,
+            "reasons": [],
+            "spec_bound": true
+          }
+        },
+        {
+          "purpose": "native-options",
+          "selected_dates": [
+            "2026-11-20"
+          ],
+          "source_sha256": null,
+          "source_rows": null,
+          "source_total": null,
+          "source_page": null,
+          "source_page_size": null,
+          "snapshot": {
+            "file": "evidence/jl2b_20261120/results/JL291/2026-11-20T102023424+0000-native-options/snapshot.json",
+            "sha256": "ab36ffd25f353b153fb304796d72d409134acebab1b486f9592c11017277eb98"
+          },
+          "screenshots": [
+            {
+              "kind": "result_full",
+              "file": "evidence/jl2b_20261120/results/JL291/2026-11-20T102023424+0000-native-options/result_full.png",
+              "sha256": "16e8c1ce89302e08638e4ff9887a93257f8fa98c197fbfc1dbf9bd7b29eacd16",
+              "hash_match": true,
+              "registered": true
+            },
+            {
+              "kind": "result_area",
+              "file": "evidence/jl2b_20261120/results/JL291/2026-11-20T102023424+0000-native-options/result_area.png",
+              "sha256": "89fe02c17a014e78ce699c34da4eb050b98ae0f34dd9d5baddd0085225cb2b6e",
+              "hash_match": true,
+              "registered": true
+            }
+          ],
+          "table_counts": [
+            10
+          ],
+          "action": null,
+          "request": null,
+          "verification": {
+            "fresh": false,
+            "screenshot_pair": true,
+            "snapshot_hash_match": true,
+            "rows_match": false,
+            "mapped_values": false,
+            "mapped_columns": 0,
+            "matching_rows": null,
+            "pagination_match": false,
+            "pagination_basis": null,
+            "bound": false,
+            "date": null,
+            "date_basis": null,
+            "ui_date_positive": false,
+            "display_normalization": null,
+            "last_page": false,
+            "nondefault": false,
+            "capacity": null,
+            "reasons": [],
+            "spec_bound": false
+          }
+        },
+        {
+          "purpose": "max-page-size",
+          "selected_dates": [
+            "2026-11-20"
+          ],
+          "source_sha256": "cb7a25603187ecc8390dc23a320cbaa5b2580088ff196c0048a8f8d2a0cd2ddc",
+          "source_rows": 200,
+          "source_total": 55584,
+          "source_page": 1,
+          "source_page_size": 200,
+          "snapshot": {
+            "file": "evidence/jl2b_20261120/results/JL291/2026-11-20T102041718+0000-max-page-size/snapshot.json",
+            "sha256": "44d78521999a017ddafaf90434d8ddd5514e730b7dfc5a44065c5d3bbd592b7f"
+          },
+          "screenshots": [
+            {
+              "kind": "result_full",
+              "file": "evidence/jl2b_20261120/results/JL291/2026-11-20T102041718+0000-max-page-size/result_full.png",
+              "sha256": "79ab45a62e469d40e2a63bac994f106ba13d6afe73169fde72f6acbc687dc7f5",
+              "hash_match": true,
+              "registered": true
+            },
+            {
+              "kind": "result_area",
+              "file": "evidence/jl2b_20261120/results/JL291/2026-11-20T102041718+0000-max-page-size/result_area.png",
+              "sha256": "1a7869e1205ddccb227f9cce54c2c349792237525a5248930901150c0fbb2dac",
+              "hash_match": true,
+              "registered": true
+            }
+          ],
+          "table_counts": [
+            200
+          ],
+          "action": {
+            "_line": 7424,
+            "at": "2026-11-20T10:20:24.901+00:00",
+            "action": "max_page_size",
+            "size": 200
+          },
+          "request": {
+            "at": "2026-11-20T10:20:25.009+00:00",
+            "sequence": 3,
+            "method": "POST",
+            "line": 7425,
+            "response_at": "2026-11-20T10:20:34.479+00:00",
+            "response_line": 7427,
+            "snapshot_line": 7426,
+            "elapsed_seconds": 9.47
+          },
+          "verification": {
+            "fresh": true,
+            "screenshot_pair": true,
+            "snapshot_hash_match": true,
+            "rows_match": true,
+            "mapped_values": true,
+            "mapped_columns": 2,
+            "matching_rows": 200,
+            "pagination_match": true,
+            "pagination_basis": "ui_total_and_size",
+            "bound": true,
+            "date": null,
+            "date_basis": null,
+            "ui_date_positive": false,
+            "display_normalization": null,
+            "last_page": false,
+            "nondefault": false,
+            "capacity": 200,
+            "reasons": [],
+            "spec_bound": true
+          }
+        },
+        {
+          "purpose": "date-2026-01-01",
+          "selected_dates": [
+            "2026-01-01"
+          ],
+          "source_sha256": "d7845f2394cdeffd1eb205766f4b0cc182552272a9b45a7309c5e42107e88e9c",
+          "source_rows": 0,
+          "source_total": 0,
+          "source_page": 1,
+          "source_page_size": 200,
+          "snapshot": {
+            "file": "evidence/jl2b_20261120/results/JL291/2026-11-20T102050746+0000-date-2026-01-01/snapshot.json",
+            "sha256": "277979e194b9fa286b060275b525f12d17388607aa91f74f878e7c4bc8ec624f"
+          },
+          "screenshots": [
+            {
+              "kind": "result_full",
+              "file": "evidence/jl2b_20261120/results/JL291/2026-11-20T102050746+0000-date-2026-01-01/result_full.png",
+              "sha256": "a97911708f25b9b1fe8cde7b359177a0d362e9f94ad83daa7387e4492deedff3",
+              "hash_match": true,
+              "registered": true
+            },
+            {
+              "kind": "result_area",
+              "file": "evidence/jl2b_20261120/results/JL291/2026-11-20T102050746+0000-date-2026-01-01/result_area.png",
+              "sha256": "c994ca6435be32675c1dd652bfec8a5cee479e7df1b5cb76dfaa2dac74ab4143",
+              "hash_match": true,
+              "registered": true
+            }
+          ],
+          "table_counts": [
+            0
+          ],
+          "action": {
+            "_line": 7429,
+            "at": "2026-11-20T10:20:42.518+00:00",
+            "action": "date",
+            "date": "2026-01-01"
+          },
+          "request": {
+            "at": "2026-11-20T10:20:43.334+00:00",
+            "sequence": 4,
+            "method": "POST",
+            "line": 7430,
+            "response_at": "2026-11-20T10:20:43.713+00:00",
+            "response_line": 7432,
+            "snapshot_line": 7431,
+            "elapsed_seconds": 0.379
+          },
+          "verification": {
+            "fresh": true,
+            "screenshot_pair": true,
+            "snapshot_hash_match": true,
+            "rows_match": true,
+            "mapped_values": false,
+            "mapped_columns": 0,
+            "matching_rows": null,
+            "pagination_match": true,
+            "pagination_basis": "ui_total_and_size",
+            "bound": true,
+            "date": "empty",
+            "date_basis": "fresh_native_query_empty",
+            "ui_date_positive": false,
+            "display_normalization": null,
+            "last_page": false,
+            "nondefault": false,
+            "capacity": null,
+            "reasons": [],
+            "spec_bound": true
+          }
+        }
+      ],
+      "lifecycle_reason": "ObserveGate supplementation is not official sample attempt; native runtime remains unverified"
+    },
+    {
+      "at": "2026-11-22T23:43:22+08:00",
+      "event": "enabled",
+      "force_reason": "剩下的直接全部加进去跑"
+    }
+  ]
+}

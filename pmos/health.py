@@ -53,7 +53,7 @@ def _read(path):
     return data
 
 
-def _sql_metrics(db, now):
+def _sql_metrics(db, now, *, production=False):
     result = {}
     db.execute("PRAGMA query_only=ON")
     db.execute("PRAGMA temp_store=MEMORY")
@@ -76,6 +76,13 @@ def _sql_metrics(db, now):
     # Isolate optional budget fields from the existing metrics. No receipt body leaves
     # SQLite: only the type and integer at this one JSON path are selected.
     result.update(_budget(db, tables))
+    if production:
+        from .production_accounting import request_metrics
+        result.update(request_metrics(db, now))
+        if "business_requests" in result:
+            requests = result["business_requests"]
+            result.update(attempts_used=requests["used"], requests_last_hour=requests["charged_last_hour"])
+            result.setdefault("budget_mode", "finite")
     return result
 
 
@@ -130,7 +137,7 @@ def _budget(db, tables):
     return result
 
 
-def _ledger(path, now):
+def _ledger(path, now, *, production=False):
     """SQLite owns the read transaction and any WAL/SHM housekeeping."""
     try:
         _regular(path)
@@ -142,7 +149,7 @@ def _ledger(path, now):
             except FileNotFoundError:
                 pass
         with closing(sqlite3.connect(path.as_uri() + "?mode=ro", uri=True, timeout=0.1)) as db:
-            return _sql_metrics(db, now)
+            return _sql_metrics(db, now, production=production)
     except (OSError, sqlite3.Error, ValueError):
         return {}
 
@@ -212,10 +219,10 @@ def _project(name, items, unavailable):
     return fields(items, name)
 
 
-def _instance_directory(instance: Path, province: str) -> Path | None:
+def _instance_directory(instance: Path, province: str, *, production=False) -> Path | None:
     """Allow a mounted instance, but never follow it into a private or other province's tree."""
-    provinces = {"anhui", "liaoning", "shanxi", "shaanxi", "jibei"}
-    if province not in {"anhui", "liaoning", "shanxi"}:
+    provinces = {"anhui", "liaoning", "shanxi", "shaanxi", "jibei", "jilin"}
+    if province not in {"anhui", "liaoning", "shanxi"} and not (production and province == "jilin"):
         return None
 
     def permitted(path):
@@ -245,10 +252,10 @@ def _instance_directory(instance: Path, province: str) -> Path | None:
         return None
 
 
-def health(instance: Path, province: str, unit_state: str | None = None, *, now=None):
+def health(instance: Path, province: str, unit_state: str | None = None, *, now=None, production=False):
     now = time.time() if now is None else now
     unavailable = set()
-    instance = _instance_directory(instance, province)
+    instance = _instance_directory(instance, province, production=production)
     exists = instance is not None
     result = {"schema": "pmos-health/1", "province": province, "generated_at": _iso(now),
               "code_root": str(REPO), "release": None, "instance_exists": exists,
@@ -296,8 +303,11 @@ def health(instance: Path, province: str, unit_state: str | None = None, *, now=
             unavailable.add(field)
     unavailable.discard("status")
 
-    metrics = _ledger(instance / "ledger.sqlite3", now) if exists else {}
-    for field in (*METRICS, "tasks", "request_budget", "budget_mode", "attempts_used"):
+    metrics = _ledger(instance / "ledger.sqlite3", now, production=production) if exists else {}
+    fields = (*METRICS, "tasks", "request_budget", "budget_mode", "attempts_used")
+    if production:
+        fields += ("business_requests", "site_retry")
+    for field in fields:
         value = metrics.get(field)
         if field not in metrics:
             unavailable.add(field)
@@ -326,6 +336,11 @@ def health(instance: Path, province: str, unit_state: str | None = None, *, now=
             result["conditions"] = monitor.conditions_from_snapshot(
                 control, status, block, states["dataset_holds"], states["new_options"],
                 metrics.get("last_answer_at"), unit_state, now)
+            retry = result.get("site_retry")
+            if production and retry and not (block or control.get("stop_all")):
+                result["conditions"].pop("stalled", None)
+                key = "site_retry_exhausted" if retry["exhausted"] else "site_retry_backoff"
+                result["conditions"][key] = "站点不可达，退避次数已达上限。" if retry["exhausted"] else "站点不可达，等待自动重试。"
         if result["conditions"] is None:
             unavailable.add("conditions")
     result["unavailable"] = sorted(unavailable)

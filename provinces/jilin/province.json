@@ -1,0 +1,37 @@
+{
+  "id": "jilin",
+  "name": "吉林",
+  "origin": "https://pmos.jl.sgcc.com.cn",
+  "note": "站点地址为待核对值，第 1 步由用户登录后核对实际页面地址。",
+  "release": {
+    "mode": "production"
+  },
+  "policy": {
+    "response_interval_seconds": 1,
+    "max_per_hour": null,
+    "max_per_day": null,
+    "request_timeout_seconds": 45,
+    "max_consecutive_empty": 2,
+    "renew_after_idle_seconds": 600,
+    "probe_after_idle_seconds": 300,
+    "lane_intervals": {},
+    "isolate_items": [],
+    "quiet_windows": []
+  },
+  "browser": {
+    "cdp_url": "http://127.0.0.1:9232",
+    "profile_dir": "~/pmos-browser/jilin",
+    "request_gate": true,
+    "page_url_contains": null,
+    "note": "浏览器、VNC 和登录全由 fleet 负责：显示 :5、CDP 9232、VNC 5905；当前用户在 VNC 里手动登录，fleet 的 --login-only 已接好但锁着（sms_unconfigured），解锁由用户和 fleet 会话决定。本省适配只用 fleet login jilin --check-only 查看登录状态，不碰登录、滑块和验证码；首次手动登录需在空白 Chrome 地址栏输入站点地址。"
+  },
+  "network": {
+    "mode": "direct",
+    "note": "mzz 直连吉林站点，不配置代理。用户原话：这个mzz网络可以直接连接三个省份不用配置代理"
+  },
+  "session": {
+    "keepalive_dataset": null,
+    "probe": null,
+    "collection_order": []
+  }
+}
